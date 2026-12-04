@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -15,12 +16,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, Eye, EyeOff } from 'lucide-react-native';
 import type { PatientSignUp } from '../../api/auth';
 import { ApiError } from '../../api/client';
+import BrandLogo from '../../components/BrandLogo';
 import {
   Field,
   Input,
-  OptionButton,
+  SelectField,
   formStyles,
 } from '../../components/FormControls';
+import SelectSheet from '../../components/SelectSheet';
 import { colors } from '../../theme/colors';
 import { userMessage } from '../../utils/errors';
 import { GENDERS, formatDobInput } from '../common/addPatientForm';
@@ -83,8 +86,10 @@ export default function CreateAccountScreen({
   const focused = useRef<keyof CreateAccountForm | null>(null);
   const mobileRef = useRef<TextInputInstance>(null);
   const dobRef = useRef<TextInputInstance>(null);
-  const emailRef = useRef<TextInputInstance>(null);
   const passwordRef = useRef<TextInputInstance>(null);
+  const [genderOpen, setGenderOpen] = useState(false);
+  /** The form is scrolled: a line under the pinned top bar. */
+  const [scrolled, setScrolled] = useState(false);
 
   const set = <K extends keyof CreateAccountForm>(
     key: K,
@@ -187,16 +192,46 @@ export default function CreateAccountScreen({
       // so pad on both platforms: the form shrinks to the space above it.
       behavior="padding"
     >
+      {/* Dark icons on this white page (the sign-in page below uses light). */}
+      <StatusBar barStyle="dark-content" />
+
+      {/* One compact top bar, pinned: back, then the logo and name. The form
+          scrolls under it, never under the status bar. */}
+      <View
+        style={[
+          styles.topBar,
+          { paddingTop: insets.top + 8 },
+          scrolled && styles.topBarScrolled,
+        ]}
+      >
+        <Pressable
+          testID="back"
+          onPress={onBack}
+          hitSlop={8}
+          style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <ArrowLeft size={20} color={colors.navy} />
+        </Pressable>
+        <View style={styles.brand}>
+          <BrandLogo size={32} testID="brand-logo" />
+          <Text style={styles.brandName}>Doctors Booking</Text>
+        </View>
+      </View>
+
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={[
           styles.scroll,
-          { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 },
+          { paddingBottom: insets.bottom + 24 },
         ]}
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
         onScroll={e => {
-          scrollY.current = e.nativeEvent.contentOffset.y;
+          const y = e.nativeEvent.contentOffset.y;
+          scrollY.current = y;
+          setScrolled(y > 4);
         }}
         onLayout={e => {
           // Shrinks when the keyboard opens: bring the field back into view.
@@ -206,17 +241,6 @@ export default function CreateAccountScreen({
           }
         }}
       >
-        <Pressable
-          testID="back"
-          onPress={onBack}
-          hitSlop={12}
-          style={styles.back}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ArrowLeft size={22} color={colors.text} />
-        </Pressable>
-
         <Text style={styles.title} accessibilityRole="header">
           Create your account
         </Text>
@@ -293,39 +317,13 @@ export default function CreateAccountScreen({
 
         <View {...at('gender')} style={styles.gap}>
           <Field label="Gender" error={errors.gender} id="gender">
-            <View style={formStyles.optionRow} accessibilityRole="radiogroup">
-              {GENDERS.map(g => (
-                <OptionButton
-                  key={g.value}
-                  testID={`gender-${g.value}`}
-                  label={g.label}
-                  selected={form.gender === g.value}
-                  onPress={() => set('gender', g.value)}
-                />
-              ))}
-            </View>
-          </Field>
-        </View>
-
-        <View {...at('email')} style={styles.gap}>
-          <Field label="Email" optional error={errors.email} id="email">
-            <Input
-              testID="email-input"
-              {...typingIn('email')}
-              ref={emailRef}
-              value={form.email}
-              onChangeText={t => set('email', t)}
-              placeholder="name@email.com"
-              invalid={!!errors.email}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="email"
-              textContentType="emailAddress"
-              maxLength={190}
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => passwordRef.current?.focus()}
+            <SelectField
+              testID="gender-select"
+              value={GENDERS.find(g => g.value === form.gender)?.label ?? null}
+              placeholder="Select gender"
+              onPress={() => setGenderOpen(true)}
+              invalid={!!errors.gender}
+              accessibilityLabel="Gender"
             />
           </Field>
         </View>
@@ -479,6 +477,19 @@ export default function CreateAccountScreen({
           </Pressable>
         </View>
       </ScrollView>
+
+      <SelectSheet
+        visible={genderOpen}
+        title="Gender"
+        options={GENDERS.map(g => ({ value: g.value, label: g.label }))}
+        value={form.gender}
+        onPick={value => {
+          set('gender', value);
+          setGenderOpen(false);
+        }}
+        onClose={() => setGenderOpen(false)}
+        testIDPrefix="gender"
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -486,8 +497,29 @@ export default function CreateAccountScreen({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.white },
   scroll: { flexGrow: 1, paddingHorizontal: 24 },
-  back: { alignSelf: 'flex-start', paddingVertical: 4 },
-  title: { marginTop: 20, fontSize: 26, fontWeight: '800', color: colors.navy },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 24,
+    paddingBottom: 10,
+    backgroundColor: colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: 'transparent',
+  },
+  topBarScrolled: { borderBottomColor: colors.border },
+  back: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.7 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  brandName: { fontSize: 17, fontWeight: '800', color: colors.navy },
+  title: { marginTop: 14, fontSize: 24, fontWeight: '800', color: colors.navy },
   subtitle: {
     marginTop: 6,
     marginBottom: 24,

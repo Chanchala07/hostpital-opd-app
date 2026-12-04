@@ -251,3 +251,10 @@ test('"No one is waiting" when the server has nobody to call', async () => {
   await s.press('call-next');
   expect(alert).toHaveBeenCalledWith('No one is waiting', 'No one is waiting');
 });
+
+test('"Full history" opens the record of the patient in the room', async () => {
+  const s = await renderHome();
+  await s.press('open-record');
+  // A-11 Rohit Kulkarni is in the room (patient 111).
+  expect(s.navigate).toHaveBeenCalledWith('PatientRecord', { patientId: 111 });
+});

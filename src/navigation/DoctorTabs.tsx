@@ -41,6 +41,9 @@ function DoctorPatientsScreen({
       onBack={() => navigation.navigate('Home')}
       onAddPatient={() => navigation.getParent()?.navigate('AddPatient')}
       onFocus={onFocus}
+      onOpenPatient={patientId =>
+        navigation.getParent()?.navigate('PatientRecord', { patientId })
+      }
     />
   );
 }

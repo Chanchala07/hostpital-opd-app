@@ -1,9 +1,13 @@
+// Base colour of the app: #1D4FC4. The soft / border / header tints below are
+// that blue mixed with white (10 %, 25 %, 7 %); navy is a deep shade of it.
 export const colors = {
-  primary: '#1A85FF',
-  primarySoft: '#EAF3FF',
-  primaryBorder: '#C7DDF8',
-  navy: '#0E3A5B',
-  headerBg: '#E9F3FC',
+  primary: '#1D4FC4',
+  /** Deeper shade of primary: gradients, shadows. */
+  primaryDeep: '#163B93',
+  primarySoft: '#E8EDF9',
+  primaryBorder: '#C7D3F0',
+  navy: '#132E6B',
+  headerBg: '#EFF3FB',
   background: '#F5F8FB',
   surface: '#FFFFFF',
   white: '#FFFFFF',
@@ -28,7 +32,7 @@ export const colors = {
   neutralSoft: '#EEF1F5',
   noteText: '#7A4A12',
   noteSoft: '#FFF4E0',
-  chipText: '#1E4E8C',
+  chipText: '#173F9D',
   pinkText: '#C2255C',
   pinkSoft: '#FDE7EC',
   purple: '#7C3AED',
@@ -37,7 +41,7 @@ export const colors = {
   alertLabel: '#DC2626',
   alertSoft: '#FEF2F2',
   alertBorder: '#FECACA',
-  selectedSoft: '#F2F8FF',
+  selectedSoft: '#F6F8FD',
   slotDisabled: '#EEF1F5',
   tealText: '#0F766E',
   tealSoft: '#E6F6F5',

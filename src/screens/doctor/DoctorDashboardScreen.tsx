@@ -19,8 +19,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Calendar,
   Check,
+  ChevronRight,
   Clock,
   FileText,
+  History,
   Pill,
   UserX,
   Volume1,
@@ -268,6 +270,11 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
             }
             onComplete={setCompleting}
             onCheckIn={entry => run(() => queueApi.checkIn(entry.id))}
+            onOpenRecord={card =>
+              navigation.navigate('PatientRecord', {
+                patientId: card.patient.id,
+              })
+            }
             onSeeAll={() => navigation.navigate('Patients')}
           />
         </ScrollView>
@@ -294,6 +301,7 @@ function Dashboard({
   onPrescribe,
   onComplete,
   onCheckIn,
+  onOpenRecord,
   onSeeAll,
 }: {
   queue: QueueSnapshot;
@@ -307,6 +315,8 @@ function Dashboard({
   onComplete: (card: QueueCard) => void;
   /** Not arrived yet → waiting (a late patient goes where the clinic's rule says). */
   onCheckIn: (entry: queueApi.QueueLineEntry) => void;
+  /** The patient's past prescriptions, visits and reports. */
+  onOpenRecord: (card: QueueCard) => void;
   onSeeAll: () => void;
 }) {
   const { doctor, stats, nowServing: patient, line, late } = queue;
@@ -422,6 +432,22 @@ function Dashboard({
                 </Text>
               </View>
             ) : null}
+
+            <Pressable
+              testID="open-record"
+              onPress={() => onOpenRecord(patient)}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.recordLink,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="link"
+              accessibilityLabel={`Full history of ${patient.patient.fullName}`}
+            >
+              <History size={15} color={colors.white} />
+              <Text style={styles.recordLinkText}>Full history</Text>
+              <ChevronRight size={15} color={colors.white} />
+            </Pressable>
 
             <View style={styles.roomActions}>
               {inConsultation ? (
@@ -948,6 +974,13 @@ const styles = StyleSheet.create({
   },
   historyText: { fontSize: 13, lineHeight: 19, color: colors.noteText },
   historyLead: { fontWeight: '700' },
+  recordLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+  },
+  recordLinkText: { fontSize: 14, fontWeight: '700', color: colors.white },
   roomActions: { flexDirection: 'row', gap: 10 },
   roomButton: {
     flex: 1,

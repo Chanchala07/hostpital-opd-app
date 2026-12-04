@@ -29,7 +29,8 @@ async function renderScreen(onSubmit: jest.Mock = jest.fn()) {
     await screen.type('name-input', '  Ritu   Sharma ');
     await screen.type('mobile-input', '+91 98765-43210');
     await screen.type('dob-input', '15081990');
-    await screen.press('gender-female');
+    await screen.press('gender-select'); // the dropdown…
+    await screen.press('gender-female'); // …and its "Female" row
     await screen.type('password-input', 'Sunrise@2026');
     if (agree) {
       await screen.press('agree');
@@ -39,8 +40,10 @@ async function renderScreen(onSubmit: jest.Mock = jest.fn()) {
 }
 
 test('one step: no "Step 1 of 2" and no OTP, just "Create account"', async () => {
-  const { allText } = await renderScreen();
+  const { allText, exists } = await renderScreen();
   const text = allText();
+  expect(exists('brand-logo')).toBe(true);
+  expect(text).toContain('Doctors Booking');
   expect(text).toContain('Create your account');
   expect(text).toContain(
     'Already registered at the hospital? Use the same mobile number.',
@@ -52,16 +55,31 @@ test('one step: no "Step 1 of 2" and no OTP, just "Create account"', async () =>
     'Mobile number',
     'Date of birth',
     'Gender',
-    'Email',
     'Create password',
   ]) {
     expect(text).toContain(label);
   }
-  expect(text).toContain(' (optional)');
+  // No email on this form.
+  expect(text).not.toMatch(/email/i);
+  expect(exists('email-input')).toBe(false);
+});
+
+test('gender is a dropdown: pick from the list, it shows the choice', async () => {
+  const { press, exists, textIn } = await renderScreen();
+  expect(textIn('gender-select')).toBe('Select gender');
+  expect(exists('gender-male')).toBe(false); // list closed
+
+  await press('gender-select');
+  for (const g of ['female', 'male', 'other']) {
+    expect(exists(`gender-${g}`)).toBe(true);
+  }
+  await press('gender-male');
+  expect(exists('gender-female')).toBe(false); // closed again
+  expect(textIn('gender-select')).toBe('Male');
 });
 
 test('shows what is missing and sends nothing', async () => {
-  const { press, exists, textIn, onSubmit } = await renderScreen();
+  const { press, textIn, onSubmit } = await renderScreen();
   await press('create-account');
   expect(textIn('error-fullName')).toBe('Enter your full name.');
   expect(textIn('error-mobile')).toBe('Enter your 10-digit mobile number.');
@@ -71,7 +89,6 @@ test('shows what is missing and sends nothing', async () => {
   expect(textIn('error-agreed')).toBe(
     'Please accept the Terms and Privacy Policy.',
   );
-  expect(exists('error-email')).toBe(false); // optional
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
@@ -92,7 +109,6 @@ test('sends the whole account in one go', async () => {
     phone: '9876543210',
     dateOfBirth: '1990-08-15',
     gender: 'female',
-    email: null,
     password: 'Sunrise@2026',
   });
 });
@@ -140,11 +156,6 @@ test.each([
     'PHONE_RESERVED',
     'error-mobile',
     'This number belongs to a staff account. Use another number.',
-  ],
-  [
-    'EMAIL_TAKEN',
-    'error-email',
-    'This email is already used by another account.',
   ],
 ])('409 %s is shown under its field', async (code, errorId, message) => {
   const onSubmit = jest

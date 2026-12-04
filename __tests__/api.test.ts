@@ -195,7 +195,6 @@ describe('registerPatient (Create your account)', () => {
     phone: '9876543210',
     dateOfBirth: '1990-08-15',
     gender: 'female' as const,
-    email: null,
     password: 'Sunrise@2026',
   };
 

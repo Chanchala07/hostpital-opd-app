@@ -3,7 +3,6 @@
 // rules are easy to test.
 
 import type { PatientSignUp } from '../../api/auth';
-import { isValidEmail } from '../../utils/validation';
 import { dobError, dobToIso, type Gender } from '../common/addPatientForm';
 
 export type CreateAccountForm = {
@@ -13,7 +12,6 @@ export type CreateAccountForm = {
   /** As typed, formatted to DD/MM/YYYY. */
   dob: string;
   gender: Gender | null;
-  email: string;
   password: string;
   /** Terms and Privacy Policy accepted. */
   agreed: boolean;
@@ -28,7 +26,6 @@ export const EMPTY_ACCOUNT: CreateAccountForm = {
   mobile: '',
   dob: '',
   gender: null,
-  email: '',
   password: '',
   agreed: false,
 };
@@ -39,7 +36,6 @@ export const FIELD_ORDER: (keyof CreateAccountForm)[] = [
   'mobile',
   'dob',
   'gender',
-  'email',
   'password',
   'agreed',
 ];
@@ -107,9 +103,6 @@ export function validateCreateAccount(
   if (!form.gender) {
     errors.gender = 'Choose a gender.';
   }
-  if (form.email.trim() && !isValidEmail(form.email)) {
-    errors.email = 'Check the email address.';
-  }
   if (form.password.length < PASSWORD_MIN) {
     errors.password = `Use at least ${PASSWORD_MIN} characters.`;
   } else if (form.password.length > PASSWORD_MAX) {
@@ -128,7 +121,6 @@ export function toSignUp(form: CreateAccountForm): PatientSignUp {
     phone: form.mobile,
     dateOfBirth: dobToIso(form.dob),
     gender: form.gender ?? 'other',
-    email: form.email.trim() || null,
     password: form.password,
   };
 }
@@ -148,9 +140,5 @@ export const CONFLICT_FIELDS: Record<
   PHONE_RESERVED: {
     field: 'mobile',
     message: 'This number belongs to a staff account. Use another number.',
-  },
-  EMAIL_TAKEN: {
-    field: 'email',
-    message: 'This email is already used by another account.',
   },
 };
