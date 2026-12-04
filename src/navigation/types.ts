@@ -25,6 +25,8 @@ export type RootStackParamList = {
   Prescribe: { appointmentId: number; visitId?: number };
   /** Doctor only: "Visit completed" summary, then call the next patient. */
   VisitDone: { visitId: number };
+  /** Doctor only: one patient's history (prescriptions, visits, reports). */
+  PatientRecord: { patientId: number };
 };
 
 export type DoctorTabParamList = {

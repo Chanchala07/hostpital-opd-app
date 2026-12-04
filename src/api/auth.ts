@@ -101,7 +101,6 @@ export type PatientSignUp = {
   /** YYYY-MM-DD */
   dateOfBirth: string;
   gender: 'female' | 'male' | 'other';
-  email: string | null;
   password: string;
 };
 
@@ -109,7 +108,7 @@ export type PatientSignUp = {
  * Creates the patient's account and their own patient record, and signs in
  * (POST /auth/patient/register, 201; it answers like /auth/patient/login).
  * 409: ACCOUNT_EXISTS (the number has an account: sign in), PHONE_RESERVED
- * (a staff number), EMAIL_TAKEN, PROFILE_TAKEN.
+ * (a staff number), PROFILE_TAKEN. No email: the server's is optional.
  */
 export async function registerPatient(input: PatientSignUp): Promise<User> {
   let result: LoginResponse;

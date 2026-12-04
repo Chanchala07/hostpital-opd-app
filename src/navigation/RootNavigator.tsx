@@ -18,6 +18,7 @@ import CreateAccountScreen from '../screens/auth/CreateAccountScreen';
 import LoginScreen from '../screens/auth/LoginScreen';
 import AddPatientScreen from '../screens/common/AddPatientScreen';
 import AddStaffScreen from '../screens/doctor/AddStaffScreen';
+import PatientRecordScreen from '../screens/doctor/PatientRecordScreen';
 import PrescribeScreen from '../screens/doctor/PrescribeScreen';
 import VisitDoneScreen from '../screens/doctor/VisitDoneScreen';
 import ProfileScreen from '../screens/common/ProfileScreen';
@@ -192,6 +193,10 @@ export default function RootNavigator() {
                   <Stack.Screen name="AddStaff" component={AddStaffRoute} />
                   <Stack.Screen name="Prescribe" component={PrescribeScreen} />
                   <Stack.Screen name="VisitDone" component={VisitDoneScreen} />
+                  <Stack.Screen
+                    name="PatientRecord"
+                    component={PatientRecordScreen}
+                  />
                 </>
               ) : user.role === 'assistant' ? (
                 <>

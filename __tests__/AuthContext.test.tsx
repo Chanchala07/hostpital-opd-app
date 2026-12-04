@@ -124,7 +124,6 @@ test('a new patient is signed in once their account is created', async () => {
     phone: '9876543210',
     dateOfBirth: '1990-08-15',
     gender: 'female' as const,
-    email: null,
     password: 'Sunrise@2026',
   };
   const renderer = await renderAuth();

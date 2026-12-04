@@ -14,6 +14,8 @@ import {
   StyleSheet,
   Text,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -30,15 +32,23 @@ import { getMyDoctors, type MyDoctors } from '../../api/myDoctors';
 import { searchPatients, type RegisteredPatient } from '../../api/patients';
 import { checkIn, getQueue } from '../../api/queue';
 import Avatar from '../../components/Avatar';
-import { FilterChips, SearchBox, Tag } from '../../components/ListControls';
+import {
+  FilterChips,
+  SearchBox,
+  SegmentedTabs,
+  Tag,
+} from '../../components/ListControls';
 import { ErrorView, LoadingView } from '../../components/LoadStates';
-import { avatarPalette, colors } from '../../theme/colors';
+import { colors } from '../../theme/colors';
 import { appInForeground } from '../../utils/appState';
 import { userMessage } from '../../utils/errors';
 // import { comingSoon } from '../../utils/format'; // card actions, hidden for now
 import { shortDoctorName } from '../assistant/deskModel';
+import AllPatientsList, {
+  RegisteredCard,
+  avatarColorsFor,
+} from './AllPatientsList';
 import {
-  formatIsoDate,
   matchesQuery,
   sortPatients,
   toTodayPatients,
@@ -67,7 +77,14 @@ type Props = {
   onAddPatient?: () => void;
   /** Subscribes to the screen gaining focus (e.g. back from Add patient). */
   onFocus?: (callback: () => void) => () => void;
+  /**
+   * Doctor: opens a patient's record (past prescriptions, visits, reports).
+   * With it, cards can be tapped and "All patients" lists the whole clinic.
+   */
+  onOpenPatient?: (patientId: number) => void;
 };
+
+type Mode = 'today' | 'all';
 
 type Load =
   | { status: 'loading' }
@@ -133,18 +150,10 @@ const FILTERS: {
 //   { key: 'history', label: 'History', feature: 'Visit history', icon: History },
 // ];
 
-/** Same person → same colour, so avatars don't shuffle as the list changes. */
-function avatarColorsFor(name: string, seen = false) {
-  if (seen) {
-    return { bg: colors.neutralSoft, fg: colors.neutralText };
-  }
-  const hash = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-  return avatarPalette[hash % avatarPalette.length];
-}
-
 /**
  * Today's patients, live from each doctor's queue (GET /queue). Searching
  * also looks through every registered patient (GET /patients?search=).
+ * Doctors can switch to "All patients" and open anyone's record.
  */
 export default function PatientListScreen({
   viewer,
@@ -152,10 +161,12 @@ export default function PatientListScreen({
   onBack,
   // onAddPatient, // + button hidden for now
   onFocus,
+  onOpenPatient,
 }: Props) {
   const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const [mode, setMode] = useState<Mode>('today');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [registry, setRegistry] = useState<Registry>({ status: 'idle' });
@@ -254,7 +265,9 @@ export default function PatientListScreen({
 
   // Search every registered patient once typing pauses.
   const trimmed = query.trim();
-  const searchRegistry = trimmed.length >= REGISTRY_MIN_CHARS;
+  // ("All patients" searches the whole registry itself.)
+  const searchRegistry =
+    mode === 'today' && trimmed.length >= REGISTRY_MIN_CHARS;
   useEffect(() => {
     if (!searchRegistry) {
       setRegistry({ status: 'idle' });
@@ -322,17 +335,19 @@ export default function PatientListScreen({
           <View style={styles.flex}>
             <Text style={styles.title}>Patients</Text>
             <Text style={styles.subtitle}>
-              {[
-                'Today',
-                subtitlePlace,
-                load.status === 'ready'
-                  ? `${patients.length} ${
-                      patients.length === 1 ? 'patient' : 'patients'
-                    }`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              {mode === 'all'
+                ? 'Everyone registered at the clinic'
+                : [
+                    'Today',
+                    subtitlePlace,
+                    load.status === 'ready'
+                      ? `${patients.length} ${
+                          patients.length === 1 ? 'patient' : 'patients'
+                        }`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
             </Text>
           </View>
           {/* Add patient (+), hidden for now:
@@ -353,7 +368,26 @@ export default function PatientListScreen({
           */}
         </View>
 
-        {load.status === 'ready' ? (
+        {onOpenPatient ? (
+          <SegmentedTabs
+            testIDPrefix="patients-mode"
+            options={[
+              { key: 'today', label: 'Today' },
+              { key: 'all', label: 'All patients' },
+            ]}
+            value={mode}
+            onChange={setMode}
+          />
+        ) : null}
+
+        {mode === 'all' ? (
+          <SearchBox
+            testID="patient-search"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search name, phone or PT code"
+          />
+        ) : load.status === 'ready' ? (
           <>
             <SearchBox
               testID="patient-search"
@@ -374,7 +408,9 @@ export default function PatientListScreen({
         ) : null}
       </View>
 
-      {load.status === 'loading' ? (
+      {mode === 'all' && onOpenPatient ? (
+        <AllPatientsList query={query} onOpenPatient={onOpenPatient} />
+      ) : load.status === 'loading' ? (
         <LoadingView
           testID="patients-loading"
           label="Loading today’s patients…"
@@ -403,6 +439,9 @@ export default function PatientListScreen({
                     }
                   : undefined
               }
+              onPress={
+                onOpenPatient ? () => onOpenPatient(item.patientId) : undefined
+              }
             />
           )}
           contentContainerStyle={styles.list}
@@ -426,7 +465,11 @@ export default function PatientListScreen({
           }
           ListFooterComponent={
             searchRegistry && filter === 'all' ? (
-              <RegistrySection registry={registry} others={others} />
+              <RegistrySection
+                registry={registry}
+                others={others}
+                onOpenPatient={onOpenPatient}
+              />
             ) : undefined
           }
         />
@@ -435,15 +478,49 @@ export default function PatientListScreen({
   );
 }
 
+/** A card that opens something when tapped, or a plain card. */
+function CardShell({
+  testID,
+  style,
+  onPress,
+  label,
+  children,
+}: {
+  testID: string;
+  style: StyleProp<ViewStyle>;
+  onPress?: () => void;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return onPress ? (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      style={({ pressed }) => [style, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      {children}
+    </Pressable>
+  ) : (
+    <View testID={testID} style={style}>
+      {children}
+    </View>
+  );
+}
+
 function PatientCard({
   patient: p,
   viewer,
   checkIn: checkInButton,
+  onPress,
 }: {
   patient: TodayPatient;
   viewer: PatientListViewer;
   /** "Check in" on a patient who hasn't arrived yet. */
   checkIn?: { busy: boolean; disabled: boolean; onPress: () => void };
+  /** Doctor: opens the patient's record. */
+  onPress?: () => void;
 }) {
   const inRoom = p.status === 'in_room';
   const seen = p.status === 'seen';
@@ -457,9 +534,11 @@ function PatientCard({
     .join(' · ');
 
   return (
-    <View
+    <CardShell
       testID={`patient-${p.appointmentId}`}
       style={[styles.card, inRoom && styles.cardInRoom]}
+      onPress={onPress}
+      label={`Open the record of ${p.name}`}
     >
       <View style={styles.cardTop}>
         <Avatar
@@ -572,7 +651,7 @@ function PatientCard({
         })}
       </View>
       */}
-    </View>
+    </CardShell>
   );
 }
 
@@ -620,15 +699,23 @@ function StatusTag({
 function RegistrySection({
   registry,
   others,
+  onOpenPatient,
 }: {
   registry: Registry;
   others: RegisteredPatient[];
+  onOpenPatient?: (patientId: number) => void;
 }) {
   return (
     <View testID="registry" style={styles.registry}>
       <Text style={styles.sectionTitle}>Other registered patients</Text>
       {registry.status === 'ready' && others.length > 0 ? (
-        others.map(p => <RegisteredCard key={p.id} patient={p} />)
+        others.map(p => (
+          <RegisteredCard
+            key={p.id}
+            patient={p}
+            onPress={onOpenPatient ? () => onOpenPatient(p.id) : undefined}
+          />
+        ))
       ) : (
         <Text testID="registry-note" style={styles.registryNote}>
           {registry.status === 'error'
@@ -638,40 +725,6 @@ function RegistrySection({
             : 'Searching all patients…'}
         </Text>
       )}
-    </View>
-  );
-}
-
-function RegisteredCard({ patient: p }: { patient: RegisteredPatient }) {
-  const avatar = avatarColorsFor(p.fullName);
-  const visits =
-    p.visitCount > 0
-      ? [
-          `${p.visitCount} ${p.visitCount === 1 ? 'visit' : 'visits'}`,
-          p.lastVisitDate ? `last ${formatIsoDate(p.lastVisitDate)}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : 'No visits yet';
-  return (
-    <View testID={`registered-${p.id}`} style={[styles.card, styles.cardTop]}>
-      <Avatar
-        name={p.fullName}
-        size={40}
-        background={avatar.bg}
-        color={avatar.fg}
-      />
-      <View style={styles.flex}>
-        <Text style={styles.name} numberOfLines={1}>
-          {p.fullName}
-        </Text>
-        <Text style={styles.meta} numberOfLines={1}>
-          {[p.ageGender, p.patientCode].join(' · ')}
-        </Text>
-        <Text style={styles.meta} numberOfLines={1}>
-          {visits}
-        </Text>
-      </View>
     </View>
   );
 }

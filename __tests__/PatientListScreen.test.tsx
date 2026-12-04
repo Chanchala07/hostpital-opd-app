@@ -6,11 +6,13 @@ import React from 'react';
 import { Alert } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { ApiError } from '../src/api/client';
+import * as historyApi from '../src/api/patientHistory';
 import * as patientsApi from '../src/api/patients';
 import type { RegisteredPatient } from '../src/api/patients';
 import * as profileApi from '../src/api/profile';
 import * as queueApi from '../src/api/queue';
 import type { QueueSnapshot } from '../src/api/queue';
+import { ALL_PATIENTS_SEARCH_DELAY_MS } from '../src/screens/common/AllPatientsList';
 import PatientListScreen, {
   REGISTRY_SEARCH_DELAY_MS,
   type PatientListViewer,
@@ -29,6 +31,10 @@ jest.mock('../src/api/queue', () => ({
   checkIn: jest.fn(),
 }));
 jest.mock('../src/api/patients', () => ({ searchPatients: jest.fn() }));
+jest.mock('../src/api/patientHistory', () => ({
+  ...jest.requireActual('../src/api/patientHistory'),
+  listClinicPatients: jest.fn(),
+}));
 jest.mock('../src/api/profile', () => ({
   ...jest.requireActual('../src/api/profile'),
   getMyProfile: jest.fn(),
@@ -37,6 +43,7 @@ jest.mock('../src/api/profile', () => ({
 const getQueue = queueApi.getQueue as jest.Mock;
 const checkIn = queueApi.checkIn as jest.Mock;
 const searchPatients = patientsApi.searchPatients as jest.Mock;
+const listClinicPatients = historyApi.listClinicPatients as jest.Mock;
 const getMyProfile = profileApi.getMyProfile as jest.Mock;
 
 /** Dr. Johnson's queue, with a desk booking and PT codes on two cards. */
@@ -89,6 +96,7 @@ beforeEach(() => {
   getMyProfile.mockReset().mockResolvedValue(DOCTOR_ME);
   searchPatients.mockReset().mockResolvedValue([]);
   checkIn.mockReset().mockResolvedValue({ data: {}, message: 'Checked in' });
+  listClinicPatients.mockReset().mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -102,6 +110,7 @@ async function renderList(
     place?: string;
     onFocus?: (cb: () => void) => () => void;
     onAddPatient?: () => void;
+    onOpenPatient?: (patientId: number) => void;
   } = {},
 ) {
   const onBack = jest.fn();
@@ -339,4 +348,131 @@ test('an empty day says so', async () => {
   const s = await renderList('doctor');
   expect(s.allText()).toContain('Today · Room 103 · 0 patients');
   expect(s.textIn('patients-empty')).toBe('No patients booked for today yet.');
+});
+
+describe('old patient records (doctor)', () => {
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      registered(from + i, `Patient ${from + i}`, {
+        visitCount: 2,
+        lastVisitDate: '2026-08-12',
+      }),
+    );
+  /** Lets "All patients"' typing pause pass. */
+  const waitForSearch = async () => {
+    await ReactTestRenderer.act(async () => {
+      await new Promise<void>(r =>
+        setTimeout(r, ALL_PATIENTS_SEARCH_DELAY_MS + 20),
+      );
+    });
+    await flush();
+  };
+
+  test('tapping one of today’s patients opens their record', async () => {
+    const onOpenPatient = jest.fn();
+    const s = await renderList('doctor', { onOpenPatient });
+    await s.press('patient-12');
+    expect(onOpenPatient).toHaveBeenCalledWith(112);
+  });
+
+  test('a registered patient found by search opens their record', async () => {
+    const onOpenPatient = jest.fn();
+    searchPatients.mockResolvedValue([registered(50, 'Ritu Bansal')]);
+    const s = await renderList('doctor', { onOpenPatient });
+    await s.search('Ritu');
+    await waitForRegistry();
+    await s.press('registered-50');
+    expect(onOpenPatient).toHaveBeenCalledWith(50);
+  });
+
+  test('"All patients" lists everyone at the clinic and opens a record', async () => {
+    const onOpenPatient = jest.fn();
+    listClinicPatients.mockResolvedValue([
+      registered(50, 'Ritu Bansal', {
+        visitCount: 4,
+        lastVisitDate: '2026-08-12',
+      }),
+      registered(51, 'Amit Verma'),
+    ]);
+    const s = await renderList('doctor', { onOpenPatient });
+    expect(listClinicPatients).not.toHaveBeenCalled(); // only when opened
+
+    await s.press('patients-mode-all');
+    await flush();
+    expect(listClinicPatients).toHaveBeenCalledWith(1, '');
+    expect(s.allText()).toContain('Everyone registered at the clinic');
+    expect(s.textIn('registered-50')).toContain('4 visits · last 12 Aug 2026');
+    expect(s.textIn('registered-51')).toContain('No visits yet');
+    expect(s.exists('patient-11')).toBe(false); // today's list is hidden
+
+    await s.press('registered-50');
+    expect(onOpenPatient).toHaveBeenCalledWith(50);
+
+    await s.press('patients-mode-today');
+    expect(s.exists('patient-11')).toBe(true);
+  });
+
+  test('"All patients" search asks the server after a pause', async () => {
+    listClinicPatients.mockResolvedValue([registered(50, 'Ritu Bansal')]);
+    const s = await renderList('doctor', { onOpenPatient: jest.fn() });
+    await s.press('patients-mode-all');
+    await flush();
+    listClinicPatients.mockClear();
+    listClinicPatients.mockResolvedValue([]);
+
+    await s.search('zz');
+    expect(listClinicPatients).not.toHaveBeenCalled();
+    await waitForSearch();
+    expect(listClinicPatients).toHaveBeenCalledWith(1, 'zz');
+    expect(searchPatients).not.toHaveBeenCalled(); // no second search
+    expect(s.textIn('all-empty')).toBe('No patients match "zz".');
+  });
+
+  test('"All patients" loads the next page at the end of the list', async () => {
+    listClinicPatients
+      .mockResolvedValueOnce(page(1, 20))
+      .mockResolvedValueOnce(page(21, 5));
+    const s = await renderList('doctor', { onOpenPatient: jest.fn() });
+    await s.press('patients-mode-all');
+    await flush();
+    // The list as it is now (FlatList only renders the first rows in tests).
+    const list = () =>
+      s.renderer.root.findAll(
+        n => typeof n.props.onEndReached === 'function',
+      )[0];
+    expect(list().props.data).toHaveLength(20);
+
+    await ReactTestRenderer.act(async () => {
+      list().props.onEndReached();
+    });
+    await flush();
+    expect(listClinicPatients).toHaveBeenLastCalledWith(2, '');
+    expect(list().props.data).toHaveLength(25);
+
+    // A short page was the last one.
+    await ReactTestRenderer.act(async () => {
+      list().props.onEndReached();
+    });
+    expect(listClinicPatients).toHaveBeenCalledTimes(2);
+  });
+
+  test('"All patients" failing to load says why and retries', async () => {
+    listClinicPatients
+      .mockRejectedValueOnce(new ApiError("Can't reach the server.", 0, 'X'))
+      .mockResolvedValueOnce([registered(50, 'Ritu Bansal')]);
+    const s = await renderList('doctor', { onOpenPatient: jest.fn() });
+    await s.press('patients-mode-all');
+    await flush();
+    expect(s.allText()).toContain("Can't reach the server.");
+    await s.press('all-error-retry');
+    expect(s.exists('registered-50')).toBe(true);
+  });
+
+  test('the desk has no "All patients" and its cards don’t open records', async () => {
+    getMyProfile.mockResolvedValue(ASSISTANT_ME);
+    const s = await renderList('assistant', { place: 'Desk 1' });
+    expect(s.exists('patients-mode-all')).toBe(false);
+    const card = s.byId('patient-11');
+    expect(card.props.onPress).toBeUndefined();
+  });
 });

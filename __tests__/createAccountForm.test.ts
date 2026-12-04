@@ -18,7 +18,6 @@ const VALID: CreateAccountForm = {
   mobile: '9876543210',
   dob: '15/08/1990',
   gender: 'female',
-  email: '',
   password: 'Sunrise@2026',
   agreed: true,
 };
@@ -50,7 +49,7 @@ test('a complete form has no errors', () => {
   expect(validateCreateAccount(VALID, TODAY)).toEqual({});
 });
 
-test('an empty form lists every required field, but not the email', () => {
+test('an empty form lists every field', () => {
   expect(validateCreateAccount(EMPTY_ACCOUNT, TODAY)).toEqual({
     fullName: 'Enter your full name.',
     mobile: 'Enter your 10-digit mobile number.',
@@ -61,12 +60,11 @@ test('an empty form lists every required field, but not the email', () => {
   });
 });
 
-test('checks the date of birth, email, mobile and password length', () => {
+test('checks the date of birth, mobile and password length', () => {
   const errors = validateCreateAccount(
     {
       ...VALID,
       dob: '19/11/2026',
-      email: 'ritu@gmail',
       mobile: '1234567890',
       password: 'x'.repeat(73),
     },
@@ -74,7 +72,6 @@ test('checks the date of birth, email, mobile and password length', () => {
   );
   expect(errors).toEqual({
     dob: "Date of birth can't be in the future.",
-    email: 'Check the email address.',
     mobile: 'Enter your 10-digit mobile number.',
     password: 'Use 72 characters or fewer.',
   });
@@ -83,20 +80,12 @@ test('checks the date of birth, email, mobile and password length', () => {
   );
 });
 
-test('what the server gets', () => {
-  expect(
-    toSignUp({
-      ...VALID,
-      fullName: '  Ritu   Sharma ',
-      email: ' ritu@gmail.com ',
-    }),
-  ).toEqual({
+test('what the server gets (no email)', () => {
+  expect(toSignUp({ ...VALID, fullName: '  Ritu   Sharma ' })).toEqual({
     fullName: 'Ritu Sharma',
     phone: '9876543210',
     dateOfBirth: '1990-08-15',
     gender: 'female',
-    email: 'ritu@gmail.com',
     password: 'Sunrise@2026',
   });
-  expect(toSignUp(VALID).email).toBeNull();
 });

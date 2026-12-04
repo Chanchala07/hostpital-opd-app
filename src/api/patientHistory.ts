@@ -1,0 +1,128 @@
+// Doctor: a patient's record at this clinic — profile, past prescriptions,
+// visits & vitals and lab reports — and the clinic's patient list to find
+// old patients in. The history endpoints are doctor-only on the server.
+
+import { apiRequest } from './client';
+import type { RegisteredPatient } from './patients';
+import type { PrescriptionItem } from './visits';
+
+/** Patients per page; a shorter page means there are no more. */
+export const PATIENTS_PAGE = 20;
+
+/**
+ * Every patient registered at the clinic, most recently updated first.
+ * `search`: name, phone or PT code. The array is directly in `data`.
+ */
+export const listClinicPatients = (page = 1, search = '') =>
+  apiRequest<RegisteredPatient[]>(
+    `/patients?page=${page}&limit=${PATIENTS_PAGE}${
+      search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''
+    }`,
+  );
+
+export type Vitals = {
+  temperatureF: number | null;
+  /** "118/78" */
+  bp: string | null;
+  pulse: number | null;
+  spo2: number | null;
+  weightKg: number | null;
+  heightCm: number | null;
+  /** Temperature ≥ 100.4 °F. */
+  hasFever: boolean;
+  recordedAt: string | null;
+};
+
+/** GET /patients/{id}: the header of the record. */
+export type PatientProfile = {
+  id: number;
+  patientCode: string;
+  fullName: string;
+  age: number;
+  gender: 'female' | 'male' | 'other';
+  /** "34 M" */
+  ageGender: string;
+  phone: string | null;
+  /** "YYYY-MM-DD" */
+  dateOfBirth: string;
+  bloodGroup: string | null;
+  allergies: string[];
+  conditions: string[];
+  currentMedicines: string[];
+  address: string | null;
+  surgicalFamilyHistory: string | null;
+  /** Completed visits at this clinic. */
+  visitCount: number;
+  firstVisitDate: string | null;
+  lastVisitDate: string | null;
+  latestVitals: Vitals | null;
+};
+
+export type PastPrescription = {
+  prescriptionId: number;
+  /** "RX-3381" */
+  rxCode: string | null;
+  visitId: number;
+  /** Visit date, "YYYY-MM-DD". */
+  date: string;
+  doctor: { id: number; fullName: string; departmentName: string | null };
+  complaint: string | null;
+  diagnosis: string | null;
+  outcome: string | null;
+  advice: string | null;
+  testsAdvised: string[];
+  vitals: Vitals | null;
+  medicines: PrescriptionItem[];
+  medicineCount: number;
+};
+
+/** GET /patients/{id}/prescriptions (newest first). */
+export type PrescriptionHistory = {
+  totalVisits: number;
+  items: PastPrescription[];
+};
+
+/** GET /patients/{id}/visits: one row of "Visits & vitals" (newest first). */
+export type PastVisit = {
+  visitId: number;
+  date: string;
+  status: 'in_progress' | 'completed' | string;
+  diagnosis: string | null;
+  /** Diagnosis, else the complaint; "In consultation" for today's open visit. */
+  label: string | null;
+  complaint: string | null;
+  doctorName: string;
+  vitals: Vitals | null;
+  hasFever: boolean;
+};
+
+export type ReportFlag =
+  | 'normal'
+  | 'abnormal'
+  | 'high'
+  | 'low'
+  | 'positive'
+  | 'negative';
+
+/** GET /patients/{id}/reports (newest first). */
+export type LabReport = {
+  id: number;
+  visitId: number | null;
+  name: string;
+  reportDate: string;
+  resultSummary: string | null;
+  resultFlag: ReportFlag | null;
+  fileUrl: string | null;
+};
+
+export const getPatientProfile = (patientId: number) =>
+  apiRequest<PatientProfile>(`/patients/${patientId}`);
+
+export const getPrescriptionHistory = (patientId: number) =>
+  apiRequest<PrescriptionHistory>(`/patients/${patientId}/prescriptions`);
+
+export const getVisitHistory = (patientId: number) =>
+  apiRequest<PastVisit[]>(`/patients/${patientId}/visits`);
+
+export const getLabReports = (patientId: number) =>
+  apiRequest<LabReport[]>(`/patients/${patientId}/reports`);

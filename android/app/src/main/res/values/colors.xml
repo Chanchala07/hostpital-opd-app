@@ -1,4 +1,4 @@
 <resources>
     <!-- Push notification accent (the app's primary blue) -->
-    <color name="notification_accent">#1A85FF</color>
+    <color name="notification_accent">#1D4FC4</color>
 </resources>

@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import { KeyboardAvoidingView } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import LoginScreen from '../src/screens/auth/LoginScreen';
@@ -12,17 +13,18 @@ const metrics = {
   insets: { top: 0, left: 0, right: 0, bottom: 0 },
 };
 
-async function renderLogin() {
-  const onSignIn = jest.fn();
+async function renderLogin(onSignIn = jest.fn()) {
   const onCreateAccount = jest.fn();
+  const onForgotPassword = jest.fn();
+  const onSignInWithOtp = jest.fn();
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     renderer = ReactTestRenderer.create(
       <SafeAreaProvider initialMetrics={metrics}>
         <LoginScreen
           onSignIn={onSignIn}
-          onForgotPassword={jest.fn()}
-          onSignInWithOtp={jest.fn()}
+          onForgotPassword={onForgotPassword}
+          onSignInWithOtp={onSignInWithOtp}
           onCreateAccount={onCreateAccount}
         />
       </SafeAreaProvider>,
@@ -34,14 +36,25 @@ async function renderLogin() {
     ReactTestRenderer.act(async () => {
       fn();
     });
-  return { onSignIn, onCreateAccount, byId, text, act };
+  return {
+    renderer,
+    onSignIn,
+    onCreateAccount,
+    onForgotPassword,
+    onSignInWithOtp,
+    byId,
+    text,
+    act,
+  };
 }
 
-test('shows the app name, with no role selector or "keep me signed in"', async () => {
-  const { text } = await renderLogin();
-  expect(text()).toContain('"Doctors Bookings"');
+test('shows the logo and app name, with no role selector or "keep me signed in"', async () => {
+  const { text, byId } = await renderLogin();
+  expect(byId('brand-logo')).toBeDefined();
+  expect(text()).toContain('"Doctors Booking"');
+  expect(text()).toContain('Welcome back');
   expect(text()).not.toContain('SWAP INFOTECH');
-  const withoutBrand = text().replace('Doctors Bookings', '');
+  const withoutBrand = text().replace('Doctors Booking', '');
   expect(withoutBrand).not.toMatch(/Sign in as|Patient|Doctor|Assistant/);
   expect(text()).not.toContain('Keep me signed in');
 });
@@ -80,4 +93,43 @@ test('signs in with the 10-digit mobile number and password', async () => {
   await act(() => byId('password-input').props.onChangeText('secret'));
   await act(() => byId('sign-in-button').props.onPress());
   expect(onSignIn).toHaveBeenCalledWith('9876506543', 'secret');
+});
+
+test('a failed sign-in shows the server’s message in the error box', async () => {
+  const onSignIn = jest
+    .fn()
+    .mockRejectedValue(new Error('Mobile number or password is incorrect.'));
+  const { byId, text, act } = await renderLogin(onSignIn);
+  expect(byId('login-error')).toBeUndefined();
+  await act(() => byId('mobile-input').props.onChangeText('9876506543'));
+  await act(() => byId('password-input').props.onChangeText('wrong'));
+  await act(() => byId('sign-in-button').props.onPress());
+  expect(byId('login-error')).toBeDefined();
+  expect(text()).toContain('Mobile number or password is incorrect.');
+
+  // Typing again clears it.
+  await act(() => byId('password-input').props.onChangeText('wrong2'));
+  expect(byId('login-error')).toBeUndefined();
+});
+
+test('the eye shows and hides the password', async () => {
+  const { byId, act } = await renderLogin();
+  expect(byId('password-input').props.secureTextEntry).toBe(true);
+  await act(() => byId('toggle-password').props.onPress());
+  expect(byId('password-input').props.secureTextEntry).toBe(false);
+});
+
+test('"Forgot password?" and "Sign in with OTP"', async () => {
+  const { byId, act, onForgotPassword, onSignInWithOtp } = await renderLogin();
+  await act(() => byId('forgot-password').props.onPress());
+  expect(onForgotPassword).toHaveBeenCalledTimes(1);
+  await act(() => byId('otp-button').props.onPress());
+  expect(onSignInWithOtp).toHaveBeenCalledTimes(1);
+});
+
+test('the page moves above the keyboard on Android too (edge-to-edge)', async () => {
+  const { renderer } = await renderLogin();
+  expect(renderer.root.findByType(KeyboardAvoidingView).props.behavior).toBe(
+    'padding',
+  );
 });
