@@ -3,18 +3,41 @@
  */
 
 import React from 'react';
-import { KeyboardAvoidingView, ScrollView } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  TextInput,
+} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { ApiError } from '../src/api/client';
 import CreateAccountScreen from '../src/screens/auth/CreateAccountScreen';
 import { mount, pinDate, unmountAll } from '../test-utils/render';
 
-beforeEach(() => pinDate(new Date(2026, 10, 18, 10, 35)));
+const androidOpen = DateTimePickerAndroid.open as jest.Mock;
+
+beforeEach(() => {
+  pinDate(new Date(2026, 10, 18, 10, 35));
+  androidOpen.mockReset();
+});
 
 afterEach(async () => {
   await unmountAll();
   jest.useRealTimers();
+  jest.restoreAllMocks();
 });
+
+type Screen = Awaited<ReturnType<typeof mount>>;
+
+/** iOS (the test default): open the sheet, turn the wheels, Done. */
+async function pickDob(s: Screen, date: Date) {
+  await s.press('dob-input');
+  await ReactTestRenderer.act(async () => {
+    s.byId('dob-input-picker').props.onChange({ type: 'set' }, date);
+  });
+  await s.press('dob-input-done');
+}
 
 async function renderScreen(onSubmit: jest.Mock = jest.fn()) {
   const props = {
@@ -28,7 +51,7 @@ async function renderScreen(onSubmit: jest.Mock = jest.fn()) {
   const fill = async ({ agree = true } = {}) => {
     await screen.type('name-input', '  Ritu   Sharma ');
     await screen.type('mobile-input', '+91 98765-43210');
-    await screen.type('dob-input', '15081990');
+    await pickDob(screen, new Date(1990, 7, 15));
     await screen.press('gender-select'); // the dropdown…
     await screen.press('gender-female'); // …and its "Female" row
     await screen.type('password-input', 'Sunrise@2026');
@@ -92,11 +115,115 @@ test('shows what is missing and sends nothing', async () => {
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
-test('formats the mobile number and date of birth as they are typed', async () => {
-  const { fill, byId } = await renderScreen();
+test('formats the mobile number; the picked date shows as DD/MM/YYYY', async () => {
+  const { fill, byId, textIn } = await renderScreen();
   await fill();
   expect(byId('mobile-input').props.value).toBe('9876543210');
-  expect(byId('dob-input').props.value).toBe('15/08/1990');
+  expect(textIn('dob-input')).toBe('15/08/1990');
+});
+
+describe('date of birth picker', () => {
+  const TODAY = new Date(2026, 10, 18); // pinned "now", at 00:00
+  const MIN = new Date(1900, 0, 1);
+
+  test('the field can’t be typed in; tapping it opens the picker', async () => {
+    const s = await renderScreen();
+    // Not a text input: nothing to type into, no keyboard.
+    const textInputs = s.renderer.root
+      .findAllByType(TextInput)
+      .map(t => t.props.testID);
+    expect(textInputs).not.toContain('dob-input');
+    expect(s.byId('dob-input').props.onChangeText).toBeUndefined();
+    expect(s.textIn('dob-input')).toBe('DD / MM / YYYY');
+    expect(s.exists('dob-input-picker')).toBe(false);
+    await s.press('dob-input');
+    expect(s.exists('dob-input-picker')).toBe(true);
+  });
+
+  test('iOS: wheels in a sheet, no future dates, from 01/01/1900', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const s = await renderScreen();
+    await s.press('dob-input');
+    const picker = s.byId('dob-input-picker');
+    expect(picker.props.mode).toBe('date');
+    expect(picker.props.display).toBe('spinner');
+    expect(picker.props.minimumDate).toEqual(MIN);
+    expect(picker.props.maximumDate).toEqual(TODAY);
+    // Nothing picked yet: it starts 25 years back.
+    expect(picker.props.value).toEqual(new Date(2001, 10, 18));
+
+    // Cancel keeps the field empty.
+    await ReactTestRenderer.act(async () => {
+      picker.props.onChange({ type: 'set' }, new Date(1985, 0, 2));
+    });
+    await s.press('dob-input-cancel');
+    expect(s.exists('dob-input-picker')).toBe(false);
+    expect(s.textIn('dob-input')).toBe('DD / MM / YYYY');
+
+    // Done keeps the turned date.
+    await pickDob(s, new Date(1985, 0, 2));
+    expect(s.textIn('dob-input')).toBe('02/01/1985');
+
+    // Opening again starts from that date.
+    await s.press('dob-input');
+    expect(s.byId('dob-input-picker').props.value).toEqual(
+      new Date(1985, 0, 2),
+    );
+  });
+
+  test('Android: the system dialog with day / month / year wheels', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const s = await renderScreen();
+    await s.press('dob-input');
+    expect(s.exists('dob-input-picker')).toBe(false); // no sheet on Android
+    expect(androidOpen).toHaveBeenCalledTimes(1);
+    const options = androidOpen.mock.calls[0][0];
+    expect(options).toMatchObject({
+      mode: 'date',
+      display: 'spinner',
+      minimumDate: MIN,
+      maximumDate: TODAY,
+      value: new Date(2001, 10, 18),
+    });
+
+    // Cancelled: nothing changes.
+    await ReactTestRenderer.act(async () => {
+      options.onChange({ type: 'dismissed' }, undefined);
+    });
+    expect(s.textIn('dob-input')).toBe('DD / MM / YYYY');
+
+    // Picked.
+    await ReactTestRenderer.act(async () => {
+      options.onChange({ type: 'set' }, new Date(1990, 7, 15));
+    });
+    expect(s.textIn('dob-input')).toBe('15/08/1990');
+
+    // Opening again starts from the picked date.
+    await s.press('dob-input');
+    expect(androidOpen.mock.calls[1][0].value).toEqual(new Date(1990, 7, 15));
+  });
+
+  test('"Next" on the mobile number goes on to the picker', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const s = await renderScreen();
+    await ReactTestRenderer.act(async () => {
+      s.byId('mobile-input').props.onSubmitEditing();
+    });
+    expect(androidOpen).toHaveBeenCalledTimes(1);
+  });
+
+  test('a picked date clears the error and is sent as YYYY-MM-DD', async () => {
+    const onSubmit = jest.fn();
+    const s = await renderScreen(onSubmit);
+    await s.press('create-account');
+    expect(s.textIn('error-dob')).toBe('Enter date of birth.');
+    await pickDob(s, new Date(1990, 7, 15));
+    expect(s.exists('error-dob')).toBe(false);
+
+    await s.fill();
+    await s.press('create-account');
+    expect(onSubmit.mock.calls[0][0].dateOfBirth).toBe('1990-08-15');
+  });
 });
 
 test('sends the whole account in one go', async () => {

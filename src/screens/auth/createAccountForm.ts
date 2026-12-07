@@ -44,13 +44,8 @@ export const PASSWORD_MIN = 8;
 /** bcrypt only uses the first 72 bytes; the server refuses longer ones. */
 export const PASSWORD_MAX = 72;
 
-/** "+91 98765-43210" (typed or pasted) → "9876543210", at most 10 digits. */
-export function mobileInput(text: string): string {
-  const digits = text.replace(/\D/g, '');
-  return (
-    digits.length > 10 && digits.startsWith('91') ? digits.slice(2) : digits
-  ).slice(0, 10);
-}
+/** The mobile field: digits only, at most 10 (shared with sign-in). */
+export { mobileInput } from '../../utils/phone';
 
 export type PasswordStrength = {
   /** Bars to fill, out of 4 (0 while empty). */

@@ -72,6 +72,44 @@ export const isBookable = (slot: SlotDto) =>
 export const freeSlots = (day: DaySlots | null) =>
   day ? day.slots.filter(isBookable) : [];
 
+export type DayPeriod = 'morning' | 'afternoon' | 'evening';
+
+export const PERIOD_LABELS: Record<DayPeriod, string> = {
+  morning: 'Morning',
+  afternoon: 'Afternoon',
+  evening: 'Evening',
+};
+
+/** "HH:mm" → morning (before 12), afternoon (before 5 PM) or evening. */
+export function periodOf(time: string): DayPeriod {
+  const hour = Number(time.slice(0, 2));
+  return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
+}
+
+export type SlotGroup = {
+  period: DayPeriod;
+  slots: SlotDto[];
+  /** How many of them can still be booked. */
+  free: number;
+};
+
+/**
+ * The day's slots still to come (past ones dropped: they can't be booked),
+ * grouped by part of the day, in order; empty parts left out.
+ */
+export function slotsByPeriod(slots: SlotDto[]): SlotGroup[] {
+  const upcoming = slots.filter(s => s.state !== 'past');
+  return (['morning', 'afternoon', 'evening'] as const)
+    .map(period => {
+      const list = upcoming.filter(s => periodOf(s.time) === period);
+      return { period, slots: list, free: list.filter(isBookable).length };
+    })
+    .filter(group => group.slots.length > 0);
+}
+
+/** Slots shown before "Show all" (3 rows of 4). */
+export const SLOTS_COLLAPSED = 12;
+
 /** Date tile caption: "3 left", "Full", or "Closed" (OPD over / no OPD). */
 export function dayCaption(day: DaySlots): string {
   const free = freeSlots(day).length;

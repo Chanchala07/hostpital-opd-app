@@ -16,6 +16,8 @@ import {
   dayCaption,
   departmentsOf,
   nextOpdDates,
+  periodOf,
+  slotsByPeriod,
   toIsoDate,
   visitTypeFor,
 } from '../src/screens/patient/bookingHelpers';
@@ -228,8 +230,10 @@ test('loads profile, clinic, doctors and slots; picks the earliest free slot', a
   expect(s.textIn('date-0')).toBe('Today\n15\n2 left');
   expect(s.textIn('date-1')).toBe('Fri\n16\n4 left');
   expect(s.textIn('date-3')).toBe('Mon\n19\n4 left');
-  expect(s.byId('slot-09:00').props.disabled).toBe(true); // past
+  expect(s.byId('slot-09:00')).toBeUndefined(); // past: not shown
   expect(s.byId('slot-09:15').props.disabled).toBe(true); // full
+  expect(s.byId('period-morning')).toBeUndefined(); // one part of the day: no tabs
+  expect(s.byId('slots-toggle')).toBeUndefined(); // short list
   expect(s.byId('slot-09:30').props.accessibilityState.selected).toBe(true);
   expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 09:30 AM');
   expect(s.allText()).toMatch(/09:30 AM\n₹500\n/); // fee next to the summary
@@ -368,11 +372,27 @@ test('family members and several clinics can be chosen', async () => {
   const s = await renderBooking();
   expect(s.textIn('patient-58')).toBe('Ritu Sharma');
   expect(s.byId('patient-58').props.accessibilityState.selected).toBe(true);
-  expect(s.textIn('facility-2')).toBe('Lakeview Clinic');
+  // The clinic is a dropdown showing the chosen one (the first to start).
+  expect(s.textIn('facility-select')).toBe('Sunrise Clinic');
+  expect(s.byId('facility-2')).toBeUndefined(); // list closed
 
+  await s.press('facility-select');
+  expect(s.textIn('facility-1')).toBe('Sunrise Clinic\nPune'); // with its city
+  expect(s.textIn('facility-2')).toBe('Lakeview Clinic');
   await s.press('facility-2');
   expect(getDoctors).toHaveBeenLastCalledWith(2);
+  expect(s.byId('facility-2')).toBeUndefined(); // closed again
+  expect(s.textIn('facility-select')).toBe('Lakeview Clinic');
+
+  // Picking the clinic already chosen doesn't reload its doctors.
+  const loads = getDoctors.mock.calls.length;
+  await s.press('facility-select');
+  await s.press('facility-2');
+  expect(getDoctors.mock.calls.length).toBe(loads);
+
+  await s.press('facility-select');
   await s.press('facility-1');
+  expect(s.textIn('facility-select')).toBe('Sunrise Clinic');
 
   await s.press('patient-59');
   await s.press('tag-Fever');
@@ -398,7 +418,95 @@ test('load problems offer "Try again"; no profile means no booking', async () =>
   expect(empty.textIn('cannot-book')).toMatch(/no patient profile yet/);
 });
 
+describe('time slots on a long OPD day', () => {
+  /** A slot every 10 min, 09:00–19:50; the first two are already past. */
+  const longDay = (date: string): DaySlots => {
+    const slots: SlotDto[] = [];
+    for (let m = 9 * 60; m < 20 * 60; m += 10) {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      slots.push({
+        time: `${pad(Math.floor(m / 60))}:${pad(m % 60)}`,
+        state: m < 9 * 60 + 20 ? 'past' : 'open',
+        label: '',
+      });
+    }
+    return { date, hasOpd: true, sessions: sessions([0]), slots };
+  };
+
+  beforeEach(() => {
+    getSlots.mockImplementation(async (_d: number, _f: number, date: string) =>
+      date === '2026-10-15'
+        ? longDay(date)
+        : daySlots(date, ['open', 'open', 'open', 'open']),
+    );
+  });
+
+  test('one part of the day at a time, 12 slots until "Show all"', async () => {
+    const s = await renderBooking();
+    // Free slots per part of the day; it opens on the selected slot's part.
+    expect(s.textIn('period-morning')).toBe('Morning · 16');
+    expect(s.textIn('period-afternoon')).toBe('Afternoon · 30');
+    expect(s.textIn('period-evening')).toBe('Evening · 18');
+    expect(s.byId('period-morning').props.accessibilityState.selected).toBe(
+      true,
+    );
+    // Past slots hidden; the earliest free one is picked.
+    expect(s.byId('slot-09:00')).toBeUndefined();
+    expect(s.byId('slot-09:20').props.accessibilityState.selected).toBe(true);
+
+    // 3 rows (09:20 … 11:10), the rest behind "Show all".
+    expect(s.byId('slot-11:10')).toBeDefined();
+    expect(s.byId('slot-11:20')).toBeUndefined();
+    expect(s.textIn('slots-toggle')).toBe('Show all 16 slots');
+    await s.press('slots-toggle');
+    expect(s.byId('slot-11:50')).toBeDefined();
+    expect(s.textIn('slots-toggle')).toBe('Show fewer');
+    await s.press('slots-toggle');
+    expect(s.byId('slot-11:50')).toBeUndefined();
+
+    // The afternoon shows only its own slots, short again.
+    await s.press('period-afternoon');
+    expect(s.byId('slot-09:20')).toBeUndefined();
+    expect(s.byId('slot-12:00')).toBeDefined();
+    expect(s.byId('slot-13:50')).toBeDefined(); // 12th
+    expect(s.byId('slot-14:00')).toBeUndefined();
+    expect(s.textIn('slots-toggle')).toBe('Show all 30 slots');
+
+    await s.press('slot-12:30');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 12:30 PM');
+  });
+});
+
 describe('booking helpers', () => {
+  test('slots by part of the day; past ones dropped', () => {
+    expect(['09:00', '11:59', '12:00', '16:59', '17:00'].map(periodOf)).toEqual(
+      ['morning', 'morning', 'afternoon', 'afternoon', 'evening'],
+    );
+    const slot = (time: string, state: SlotDto['state']) => ({
+      time,
+      state,
+      label: '',
+    });
+    expect(
+      slotsByPeriod([
+        slot('09:00', 'past'),
+        slot('11:30', 'open'),
+        slot('12:00', 'full'),
+        slot('12:15', 'few'),
+        slot('18:00', 'open'),
+      ]),
+    ).toEqual([
+      { period: 'morning', slots: [slot('11:30', 'open')], free: 1 },
+      {
+        period: 'afternoon',
+        slots: [slot('12:00', 'full'), slot('12:15', 'few')],
+        free: 1,
+      },
+      { period: 'evening', slots: [slot('18:00', 'open')], free: 1 },
+    ]);
+    expect(slotsByPeriod([slot('09:00', 'past')])).toEqual([]);
+  });
+
   test('next OPD days follow the weekly schedule', () => {
     const dates = nextOpdDates(sessions([1, 3]), new Date(2026, 9, 15), 3);
     expect(dates.map(toIsoDate)).toEqual([

@@ -23,10 +23,16 @@ import {
   SelectField,
   formStyles,
 } from '../../components/FormControls';
+import DateField, { type DateFieldHandle } from '../../components/DateField';
 import SelectSheet from '../../components/SelectSheet';
 import { colors } from '../../theme/colors';
 import { userMessage } from '../../utils/errors';
-import { GENDERS, formatDobInput } from '../common/addPatientForm';
+import {
+  DOB_MIN_DATE,
+  GENDERS,
+  dobFromDate,
+  parseDob,
+} from '../common/addPatientForm';
 import {
   CONFLICT_FIELDS,
   EMPTY_ACCOUNT,
@@ -49,6 +55,22 @@ type Props = {
   onOpenTerms: () => void;
   onOpenPrivacy: () => void;
 };
+
+/** Today at 00:00: the latest date of birth (no future dates). */
+function startOfToday() {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+/** Where the date picker starts while nothing is picked. */
+function yearsAgo(years: number) {
+  const today = startOfToday();
+  return new Date(
+    today.getFullYear() - years,
+    today.getMonth(),
+    today.getDate(),
+  );
+}
 
 /** Bar colour per strength score (1 weak … 4 strong). */
 const STRENGTH_COLORS = [
@@ -85,7 +107,7 @@ export default function CreateAccountScreen({
   /** The field being typed in: kept in view above the keyboard. */
   const focused = useRef<keyof CreateAccountForm | null>(null);
   const mobileRef = useRef<TextInputInstance>(null);
-  const dobRef = useRef<TextInputInstance>(null);
+  const dobRef = useRef<DateFieldHandle>(null);
   const passwordRef = useRef<TextInputInstance>(null);
   const [genderOpen, setGenderOpen] = useState(false);
   /** The form is scrolled: a line under the pinned top bar. */
@@ -289,7 +311,8 @@ export default function CreateAccountScreen({
                 maxLength={16}
                 returnKeyType="next"
                 submitBehavior="submit"
-                onSubmitEditing={() => dobRef.current?.focus()}
+                // "Next" goes on to the date of birth picker.
+                onSubmitEditing={() => dobRef.current?.open()}
               />
             </View>
             <Text style={styles.hint}>
@@ -300,17 +323,20 @@ export default function CreateAccountScreen({
 
         <View {...at('dob')} style={styles.gap}>
           <Field label="Date of birth" error={errors.dob} id="dob">
-            <Input
+            {/* Picked, not typed: the form keeps it as "DD/MM/YYYY". */}
+            <DateField
               testID="dob-input"
-              {...typingIn('dob')}
               ref={dobRef}
-              value={form.dob}
-              onChangeText={t => set('dob', formatDobInput(t))}
+              value={parseDob(form.dob)}
+              onChange={date => set('dob', dobFromDate(date))}
+              formatDate={dobFromDate}
               placeholder="DD / MM / YYYY"
+              title="Date of birth"
+              minimumDate={DOB_MIN_DATE}
+              maximumDate={startOfToday()}
+              initialDate={yearsAgo(25)}
               invalid={!!errors.dob}
-              keyboardType="number-pad"
-              autoComplete="birthdate-full"
-              maxLength={10}
+              accessibilityLabel="Date of birth"
             />
           </Field>
         </View>

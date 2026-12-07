@@ -99,6 +99,17 @@ export function parseDob(dob: string): Date | null {
     : null;
 }
 
+/** A picked date → "DD/MM/YYYY" (the same text the form keeps). */
+export function dobFromDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(
+    date.getMonth() + 1,
+  )}/${date.getFullYear()}`;
+}
+
+/** The earliest date of birth the picker offers. */
+export const DOB_MIN_DATE = new Date(1900, 0, 1);
+
 /** Whole years and leftover months between birth and today. */
 export function ageOn(birth: Date, today: Date) {
   let months =

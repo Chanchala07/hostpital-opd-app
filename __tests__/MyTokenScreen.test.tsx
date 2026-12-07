@@ -98,6 +98,55 @@ test('refresh shows "Your turn is next" when the queue reaches you', async () =>
   expect(s.textIn('token-headline')).toBe("YOU'RE NEXT");
 });
 
+test('shows the live queue around me: tokens only, me highlighted', async () => {
+  const row = (
+    token: string,
+    status: 'with_doctor' | 'next' | 'waiting',
+    statusLabel: string,
+    who: 'patient' | 'you' | 'after_you',
+  ) => ({ token, status, statusLabel, who });
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, {
+      status: 'checked_in',
+      liveQueue: {
+        nowServing: 'A-8',
+        rows: [
+          row('A-8', 'with_doctor', 'With doctor', 'patient'),
+          row('A-9', 'next', 'Next', 'patient'),
+          row('A-12', 'waiting', 'Waiting', 'patient'),
+          row('A-13', 'waiting', 'Waiting', 'you'),
+          row('A-14', 'waiting', 'Waiting', 'after_you'),
+        ],
+        hiddenAhead: 2,
+      },
+    }),
+  );
+  const s = await renderToken();
+  expect(s.textIn('live-queue')).toContain('Live queue · Room 103');
+  // (the test helper puts each <Text> on its own line)
+  expect(s.textIn('live-now-serving')).toBe('Now: \nA-8');
+  expect(s.textIn('live-row-A-8')).toBe('A-8\nPatient\nWith doctor');
+  expect(s.textIn('live-row-A-9')).toBe('A-9\nPatient\nNext');
+  expect(s.textIn('live-row-A-13')).toBe('A-13\nYou\nWaiting');
+  expect(s.textIn('live-row-A-14')).toBe('A-14\nAfter you\nWaiting');
+  // a long line is folded after the 2nd row
+  expect(s.textIn('live-more')).toContain('2 more patients');
+  const text = s.textIn('live-queue');
+  expect(text.indexOf('A-9')).toBeLessThan(text.indexOf('2 more'));
+  expect(text.indexOf('2 more')).toBeLessThan(text.indexOf('A-12'));
+  expect(s.textIn('queue-note')).toBe(
+    "We'll notify you when 1 patient is ahead.",
+  );
+});
+
+test('no live queue (another day / older server): shows the slot card', async () => {
+  const s = await renderToken();
+  expect(s.exists('live-queue')).toBe(false);
+  expect(s.textIn('queue-note')).toBe(
+    'Check in at the desk when you arrive to keep your place.',
+  );
+});
+
 test('moved for being late: says so, with the new estimated time', async () => {
   api.getMyAppointment.mockResolvedValue(
     myDetail(13, {

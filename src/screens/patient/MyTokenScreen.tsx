@@ -27,7 +27,13 @@ import { colors } from '../../theme/colors';
 import { userMessage } from '../../utils/errors';
 import { formatDayTime, formatShortDate } from '../../utils/format';
 import { toIsoDate } from './bookingHelpers';
-import { pickCurrent, tokenView, type BannerTone } from './myTokenHelpers';
+import LiveQueueCard from './LiveQueueCard';
+import {
+  pickCurrent,
+  roomName,
+  tokenView,
+  type BannerTone,
+} from './myTokenHelpers';
 import { appInForeground } from '../../utils/appState';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'TokenStatus'>;
@@ -338,8 +344,14 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             </Text>
           </View>
 
-          {/* Place in the queue */}
-          {view.queueNote ? (
+          {/* Place in the queue: the live queue today, else the slot */}
+          {appointment.liveQueue?.rows.length ? (
+            <LiveQueueCard
+              queue={appointment.liveQueue}
+              room={roomName(appointment.doctor.opdRoom)}
+              note={view.queueNote}
+            />
+          ) : view.queueNote ? (
             <View style={styles.card}>
               <Text style={[styles.cardTitle, styles.cardHeader]}>
                 Your place in the queue
