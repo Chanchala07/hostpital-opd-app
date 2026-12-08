@@ -77,6 +77,17 @@ export type MyAppointmentDetail = MyAppointment & {
   queueStatus: QueueStatus | null;
   /** Today, while I'm in the line; null otherwise (missing from older servers). */
   liveQueue?: LiveQueue | null;
+  /**
+   * The "I've arrived" button: today's booked appointment, not checked in
+   * yet. Opens an hour before the slot. null otherwise.
+   */
+  selfCheckIn?: {
+    open: boolean;
+    /** "HH:mm" */
+    opensAt: string;
+    /** "3:00 PM" */
+    opensAtLabel: string;
+  } | null;
   steps: StatusStep[];
   timeline: TimelineEvent[];
 };
@@ -92,4 +103,11 @@ export const cancelMyAppointment = (id: number, reason?: string) =>
   apiRequest<MyAppointmentDetail>(`/me/appointments/${id}/cancel`, {
     method: 'POST',
     body: reason ? { reason } : {},
+  });
+
+/** "I've arrived": I'm at the clinic (same as the desk's Check in). */
+export const checkInMyAppointment = (id: number) =>
+  apiRequest<MyAppointmentDetail>(`/me/appointments/${id}/check-in`, {
+    method: 'POST',
+    body: {},
   });

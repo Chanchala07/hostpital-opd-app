@@ -229,8 +229,17 @@ function VisitCard({
       ? `${q.peopleAhead} ${q.peopleAhead === 1 ? 'patient' : 'patients'} ahead`
       : null;
 
+  // The whole card opens the token screen ("Track ›" is the hint).
   return (
-    <View style={styles.visitCard}>
+    <Pressable
+      testID="visit-card"
+      style={({ pressed }) => [styles.visitCard, pressed && styles.pressed]}
+      onPress={onTrack}
+      accessibilityRole="button"
+      accessibilityLabel={`Today's visit, token ${
+        visit.token?.label ?? 'not issued yet'
+      }. Track your token`}
+    >
       <View style={styles.rowBetween}>
         <Text style={styles.visitLabel}>{"TODAY'S VISIT"}</Text>
         <View style={styles.livePill}>
@@ -272,13 +281,7 @@ function VisitCard({
 
       <View style={styles.visitDivider} />
 
-      <Pressable
-        testID="track-token"
-        style={({ pressed }) => [styles.rowBetween, pressed && styles.pressed]}
-        onPress={onTrack}
-        accessibilityRole="button"
-        accessibilityLabel="Track your token"
-      >
+      <View style={styles.rowBetween} testID="track-token">
         <Text style={styles.visitDoctor} numberOfLines={1}>
           {`${visit.doctor.fullName} · ${room}`}
         </Text>
@@ -286,8 +289,8 @@ function VisitCard({
           <Text style={styles.trackText}>Track</Text>
           <ChevronRight size={16} color={colors.white} strokeWidth={2.5} />
         </View>
-      </Pressable>
-    </View>
+      </View>
+    </Pressable>
   );
 }
 

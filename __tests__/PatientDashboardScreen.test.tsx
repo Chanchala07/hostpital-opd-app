@@ -96,9 +96,11 @@ test('nothing upcoming: "See all" stays, and "Past visits" opens the history', a
   expect(s.navigate).toHaveBeenCalledWith('MyAppointments', { tab: 'past' });
 });
 
-test('"Track" opens today’s token and the avatar opens the profile', async () => {
+test('tapping today’s visit card opens the token and the avatar opens the profile', async () => {
   const s = await renderHome();
-  await s.press('track-token');
+  // the whole card is the button; "Track ›" inside it is the hint
+  expect(s.exists('track-token')).toBe(true);
+  await s.press('visit-card');
   expect(s.navigate).toHaveBeenCalledWith('TokenStatus', { appointmentId: 13 });
   await s.press('open-profile');
   expect(s.navigate).toHaveBeenCalledWith('Profile');

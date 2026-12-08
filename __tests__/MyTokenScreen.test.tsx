@@ -14,6 +14,7 @@ jest.mock('../src/api/myAppointments', () => ({
   listMyAppointments: jest.fn(),
   getMyAppointment: jest.fn(),
   cancelMyAppointment: jest.fn(),
+  checkInMyAppointment: jest.fn(),
 }));
 
 const api = myApi as unknown as Record<string, jest.Mock>;
@@ -28,6 +29,7 @@ beforeEach(() => {
     ]);
   api.getMyAppointment.mockReset().mockResolvedValue(myDetail(13));
   api.cancelMyAppointment.mockReset();
+  api.checkInMyAppointment.mockReset();
 });
 
 afterEach(async () => {
@@ -56,14 +58,14 @@ test("tracks today's appointment: token, estimate, people ahead, progress", asyn
   expect(s.textIn('stat-ahead')).toBe('2');
   expect(s.textIn('stat-position')).toBe('#2');
   expect(s.textIn('token-banner')).toContain(
-    'Check in at the desk when you arrive.',
+    'Check in when you reach the clinic.',
   );
   expect(s.allText()).toContain(
     'Dr. Sarah Johnson · Room 103 · Sunrise Clinic',
   );
   expect(s.allText()).toContain('Wed, 18 Nov · APT-20261118-013');
   expect(s.textIn('step-checked_in')).toContain(
-    'Check in at the desk when you arrive',
+    'Check in when you arrive',
   );
   expect(s.exists('cancel-appointment')).toBe(true);
 });
@@ -143,8 +145,89 @@ test('no live queue (another day / older server): shows the slot card', async ()
   const s = await renderToken();
   expect(s.exists('live-queue')).toBe(false);
   expect(s.textIn('queue-note')).toBe(
-    'Check in at the desk when you arrive to keep your place.',
+    'Check in when you arrive to keep your place.',
   );
+  // older server: no "I've arrived" either
+  expect(s.exists('i-have-arrived')).toBe(false);
+});
+
+test('"I\'ve arrived": asks first, then checks me in and I wait to be called', async () => {
+  const alert = jest.spyOn(Alert, 'alert');
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, {
+      selfCheckIn: { open: true, opensAt: '09:30', opensAtLabel: '9:30 AM' },
+    }),
+  );
+  api.checkInMyAppointment.mockResolvedValue(
+    myDetail(13, {
+      status: 'checked_in',
+      statusLabel: 'Waiting',
+      selfCheckIn: null,
+    }),
+  );
+  const s = await renderToken();
+  expect(s.textIn('arrive-hint')).toBe(
+    'Tap when you reach the clinic. The desk can also check you in.',
+  );
+  await s.press('i-have-arrived');
+  expect(alert.mock.calls[0][0]).toBe('Are you at Sunrise Clinic?');
+  const buttons = alert.mock.calls[0][2] as {
+    text: string;
+    onPress?: () => Promise<void>;
+  }[];
+  expect(buttons.map(b => b.text)).toEqual(['Not yet', "Yes, I'm here"]);
+  expect(api.checkInMyAppointment).not.toHaveBeenCalled();
+  await ReactTestRenderer.act(async () => {
+    await buttons[1].onPress?.();
+  });
+  await flush();
+  expect(api.checkInMyAppointment).toHaveBeenCalledWith(13);
+  expect(s.textIn('token-headline')).toBe('WAITING · CHECKED IN');
+  expect(s.exists('i-have-arrived')).toBe(false);
+  expect(s.exists('cancel-appointment')).toBe(false);
+});
+
+test('"I\'ve arrived" opens an hour before the slot', async () => {
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, {
+      selfCheckIn: { open: false, opensAt: '09:30', opensAtLabel: '9:30 AM' },
+    }),
+  );
+  const s = await renderToken();
+  expect(s.isDisabled('i-have-arrived')).toBe(true);
+  expect(s.textIn('arrive-hint')).toBe(
+    'You can check in from 9:30 AM, an hour before your appointment.',
+  );
+});
+
+test('"I\'ve arrived" failing says so and reloads', async () => {
+  const alert = jest.spyOn(Alert, 'alert');
+  const { ApiError } = jest.requireActual('../src/api/client');
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, {
+      selfCheckIn: { open: true, opensAt: '09:30', opensAtLabel: '9:30 AM' },
+    }),
+  );
+  api.checkInMyAppointment.mockRejectedValue(
+    new ApiError(
+      'You can check in from 9:30 AM, an hour before your appointment',
+      400,
+      'CHECK_IN_TOO_EARLY',
+    ),
+  );
+  const s = await renderToken();
+  await s.press('i-have-arrived');
+  const buttons = alert.mock.calls[0][2] as {
+    onPress?: () => Promise<void>;
+  }[];
+  const loads = api.getMyAppointment.mock.calls.length;
+  await ReactTestRenderer.act(async () => {
+    await buttons[1].onPress?.();
+  });
+  await flush();
+  expect(alert.mock.calls[1][0]).toBe('Could not check in');
+  expect(alert.mock.calls[1][1]).toContain('an hour before your appointment');
+  expect(api.getMyAppointment.mock.calls.length).toBeGreaterThan(loads);
 });
 
 test('moved for being late: says so, with the new estimated time', async () => {
