@@ -15,6 +15,8 @@ import {
   buildReason,
   dayCaption,
   departmentsOf,
+  keepDayIndex,
+  keepSlot,
   nextOpdDates,
   periodOf,
   slotsByPeriod,
@@ -201,7 +203,15 @@ async function renderBooking() {
     ReactTestRenderer.act(async () => {
       byId(testID).props.onChangeText(text);
     });
-  return { goBack, byId, textIn, allText, summary, press, type };
+  /** Pull to refresh. */
+  const pull = () =>
+    ReactTestRenderer.act(async () => {
+      const scroll = renderer.root.findAll(
+        n => n.props.refreshControl != null,
+      )[0];
+      await scroll.props.refreshControl.props.onRefresh();
+    });
+  return { goBack, byId, textIn, allText, summary, press, type, pull };
 }
 
 test('loads profile, clinic, doctors and slots; picks the earliest free slot', async () => {
@@ -352,6 +362,71 @@ test('if the slot was just taken, it says so and refreshes that day', async () =
   expect(getSlots).toHaveBeenCalledWith(2, 1, '2026-10-15');
   expect(s.byId('slot-09:30').props.disabled).toBe(true);
   expect(s.summary()).toMatch(/09:45 AM/);
+});
+
+describe('pull to refresh', () => {
+  test('fresh slots; the doctor, date and time stay while still free', async () => {
+    const s = await renderBooking();
+    await s.press('doctor-4'); // Dr. Mehta: Fri 16, Mon 19, Wed 21…
+    await s.press('date-1');
+    await s.press('slot-09:45');
+    expect(s.summary()).toBe('Dr. Rajesh Mehta · Mon 19 · 09:45 AM');
+
+    getMyProfile.mockClear();
+    getDoctors.mockClear();
+    getSlots.mockClear();
+    await s.pull();
+    expect(getMyProfile).toHaveBeenCalledTimes(1);
+    expect(getDoctors).toHaveBeenCalledWith(1);
+    expect(getSlots.mock.calls.map(c => c.slice(0, 3))).toEqual([
+      [4, 1, '2026-10-16'],
+      [4, 1, '2026-10-19'],
+      [4, 1, '2026-10-21'],
+      [4, 1, '2026-10-23'],
+      [4, 1, '2026-10-26'],
+    ]);
+    expect(s.summary()).toBe('Dr. Rajesh Mehta · Mon 19 · 09:45 AM');
+
+    // Someone took 09:45: the first free time that day instead.
+    slotTable['4|2026-10-19'] = ['open', 'open', 'open', 'full'];
+    await s.pull();
+    expect(s.byId('slot-09:45').props.disabled).toBe(true);
+    expect(s.summary()).toBe('Dr. Rajesh Mehta · Mon 19 · 09:00 AM');
+
+    // The whole day is gone: the first day with free slots.
+    slotTable['4|2026-10-19'] = ['full', 'full', 'full', 'full'];
+    await s.pull();
+    expect(s.textIn('date-1')).toBe('Mon\n19\nFull');
+    expect(s.summary()).toBe('Dr. Rajesh Mehta · Fri 16 · 09:00 AM');
+  });
+
+  test('a failed refresh keeps what is shown; a doctor who left is replaced', async () => {
+    const s = await renderBooking();
+    getMyProfile.mockRejectedValueOnce(
+      new ApiError("Can't reach the server.", 0, 'NETWORK_ERROR'),
+    );
+    await s.pull();
+    expect(s.textIn('refresh-error')).toBe("Can't reach the server.");
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 09:30 AM');
+
+    // Dr. Johnson no longer takes bookings here.
+    getDoctors.mockResolvedValue(DOCTORS.slice(1));
+    await s.pull();
+    expect(s.byId('refresh-error')).toBeUndefined();
+    expect(s.byId('doctor-2')).toBeUndefined();
+    expect(s.summary()).toMatch(/^Dr\. Rajesh Mehta · Fri 16 · 09:00 AM/);
+  });
+
+  test('after a failed first load, pulling loads the page', async () => {
+    getMyProfile.mockRejectedValueOnce(
+      new ApiError("Can't reach the server.", 0, 'NETWORK_ERROR'),
+    );
+    const s = await renderBooking();
+    expect(s.byId('account-error')).toBeDefined();
+    await s.pull();
+    expect(s.byId('account-error')).toBeUndefined();
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 09:30 AM');
+  });
 });
 
 test('family members and several clinics can be chosen', async () => {
@@ -505,6 +580,19 @@ describe('booking helpers', () => {
       { period: 'evening', slots: [slot('18:00', 'open')], free: 1 },
     ]);
     expect(slotsByPeriod([slot('09:00', 'past')])).toEqual([]);
+  });
+
+  test('after fresh slots: same date and time while still free', () => {
+    const mon = daySlots('2026-10-19', ['open', 'full', 'open', 'few']);
+    expect(keepSlot(mon, '09:30')).toBe('09:30');
+    expect(keepSlot(mon, '09:15')).toBe('09:00'); // taken: first free
+    expect(keepSlot(mon, null)).toBe('09:00');
+    expect(keepSlot(daySlots('2026-10-19', ['full']), '09:00')).toBeNull();
+
+    const full = daySlots('2026-10-16', ['full', 'past']);
+    expect(keepDayIndex([full, mon], '2026-10-19')).toBe(1);
+    expect(keepDayIndex([mon, full], '2026-10-16')).toBe(0); // full: first free
+    expect(keepDayIndex([full], '2026-10-16')).toBeNull();
   });
 
   test('next OPD days follow the weekly schedule', () => {

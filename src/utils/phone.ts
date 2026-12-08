@@ -14,3 +14,18 @@ export function mobileInput(text: string): string {
   }
   return digits.slice(0, 10);
 }
+
+/**
+ * What's wrong with a mobile number kept by `mobileInput`, if anything.
+ * Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9; the
+ * "+91" is shown before the field, so it isn't typed.
+ */
+export function mobileError(mobile: string): string | undefined {
+  if (!mobile) {
+    return 'Enter your mobile number.';
+  }
+  if (!/^[6-9]\d{9}$/.test(mobile)) {
+    return 'Enter a valid Indian mobile number: 10 digits starting with 6, 7, 8 or 9 (without +91).';
+  }
+  return undefined;
+}

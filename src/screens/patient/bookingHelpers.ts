@@ -72,6 +72,21 @@ export const isBookable = (slot: SlotDto) =>
 export const freeSlots = (day: DaySlots | null) =>
   day ? day.slots.filter(isBookable) : [];
 
+/** After fresh slots: the same time while it's still free, else the first free. */
+export function keepSlot(day: DaySlots, current: string | null): string | null {
+  return day.slots.some(s => s.time === current && isBookable(s))
+    ? current
+    : freeSlots(day)[0]?.time ?? null;
+}
+
+/** After fresh slots: the same date while it has free slots, else the first that has. */
+export function keepDayIndex(days: DaySlots[], date: string | null) {
+  const same = days.findIndex(d => d.date === date && freeSlots(d).length > 0);
+  const index =
+    same >= 0 ? same : days.findIndex(d => freeSlots(d).length > 0);
+  return index >= 0 ? index : null;
+}
+
 export type DayPeriod = 'morning' | 'afternoon' | 'evening';
 
 export const PERIOD_LABELS: Record<DayPeriod, string> = {

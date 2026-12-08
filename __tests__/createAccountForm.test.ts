@@ -48,6 +48,22 @@ test.each([
   expect(mobileInput(typed)).toBe(kept);
 });
 
+const INVALID_MOBILE =
+  'Enter a valid Indian mobile number: 10 digits starting with 6, 7, 8 or 9 (without +91).';
+
+test.each([
+  ['', 'Enter your mobile number.'],
+  ['4545454545', INVALID_MOBILE], // starts with 0–5
+  ['0987654321', INVALID_MOBILE],
+  ['98765', INVALID_MOBILE], // too short
+  ['9876543210', undefined],
+  ['6000000001', undefined],
+])('mobile number "%s": %s', (mobile, error) => {
+  expect(validateCreateAccount({ ...VALID, mobile }, TODAY).mobile).toBe(
+    error,
+  );
+});
+
 test('a complete form has no errors', () => {
   expect(validateCreateAccount(VALID, TODAY)).toEqual({});
 });
@@ -55,7 +71,7 @@ test('a complete form has no errors', () => {
 test('an empty form lists every field', () => {
   expect(validateCreateAccount(EMPTY_ACCOUNT, TODAY)).toEqual({
     fullName: 'Enter your full name.',
-    mobile: 'Enter your 10-digit mobile number.',
+    mobile: 'Enter your mobile number.',
     dob: 'Enter date of birth.',
     gender: 'Choose a gender.',
     password: 'Use at least 8 characters.',
@@ -75,7 +91,7 @@ test('checks the date of birth, mobile and password length', () => {
   );
   expect(errors).toEqual({
     dob: "Date of birth can't be in the future.",
-    mobile: 'Enter your 10-digit mobile number.',
+    mobile: INVALID_MOBILE,
     password: 'Use 72 characters or fewer.',
   });
   expect(validateCreateAccount({ ...VALID, dob: '31/02/1990' }, TODAY)).toEqual(

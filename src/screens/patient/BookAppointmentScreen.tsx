@@ -4,6 +4,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -51,6 +52,8 @@ import {
   departmentsOf,
   freeSlots,
   isBookable,
+  keepDayIndex,
+  keepSlot,
   nextOpdDates,
   periodOf,
   PERIOD_LABELS,
@@ -106,6 +109,10 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const [problemText, setProblemText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** Pull to refresh is running. */
+  const [refreshing, setRefreshing] = useState(false);
+  /** Pull to refresh failed: the last loaded options stay on screen. */
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   // The latest choice, so a slow answer for an earlier choice is ignored.
   const latest = useRef<{ facilityId: number | null; doctorId: number | null }>(
@@ -152,6 +159,20 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     [today],
   );
 
+  /** Shows a clinic's doctors and selects the first department's first doctor. */
+  const showDoctors = useCallback(
+    async (list: PortalDoctor[], fid: number) => {
+      setDoctors({ status: 'ready', data: list });
+      const department = departmentsOf(list)[0];
+      setDepartmentId(department?.id ?? null);
+      const first = list.find(d => departmentIdOf(d) === department?.id);
+      if (first) {
+        await chooseDoctor(first, fid);
+      }
+    },
+    [chooseDoctor],
+  );
+
   /** Loads a clinic's doctors and selects the first department's first doctor. */
   const loadDoctors = useCallback(
     async (fid: number) => {
@@ -167,13 +188,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         if (latest.current.facilityId !== fid) {
           return;
         }
-        setDoctors({ status: 'ready', data: list });
-        const department = departmentsOf(list)[0];
-        setDepartmentId(department?.id ?? null);
-        const first = list.find(d => departmentIdOf(d) === department?.id);
-        if (first) {
-          await chooseDoctor(first, fid);
-        }
+        await showDoctors(list, fid);
       } catch (e) {
         if (latest.current.facilityId === fid) {
           setDoctors({
@@ -183,7 +198,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         }
       }
     },
-    [chooseDoctor],
+    [showDoctors],
   );
 
   /** My patient profiles (who the booking is for) and the clinics. */
@@ -288,13 +303,98 @@ export default function BookAppointmentScreen({ navigation }: Props) {
             }
           : prev,
       );
-      setSlot(current =>
-        fresh.slots.some(s => s.time === current && isBookable(s))
-          ? current
-          : freeSlots(fresh)[0]?.time ?? null,
-      );
+      setSlot(current => keepSlot(fresh, current));
     } catch {
       // Keep the old slots; the error message already says what happened.
+    }
+  };
+
+  /**
+   * Pull to refresh: fresh profiles, clinics, doctors and slots, keeping the
+   * patient's picks (clinic, doctor, date, time) while they're still there.
+   * If it fails, what's on screen stays, with a note above it.
+   */
+  const refresh = async () => {
+    if (account.status === 'loading' || refreshing) {
+      return;
+    }
+    if (account.status === 'error') {
+      await loadAccount(); // nothing to keep: same as "Try again"
+      return;
+    }
+    setRefreshing(true);
+    setRefreshError(null);
+    const fid = facilityId;
+    const did = doctorId;
+    const pickedDate = day?.slots.date ?? null;
+    const pickedSlot = slot;
+    try {
+      const [me, clinics] = await Promise.all([
+        getMyProfile(),
+        getFacilities(),
+      ]);
+      if (!isPatientMe(me)) {
+        await loadAccount(); // says why booking isn't possible
+        return;
+      }
+      setAccount({
+        status: 'ready',
+        data: { profiles: me.profiles, facilities: clinics },
+      });
+      setPatientId(id =>
+        me.profiles.some(p => p.id === id) ? id : selfProfile(me)?.id ?? null,
+      );
+      if (me.profiles.length === 0 || clinics.length === 0) {
+        return;
+      }
+      if (fid == null || !clinics.some(c => c.id === fid)) {
+        await loadDoctors(clinics[0].id); // the clinic is gone
+        return;
+      }
+
+      const list = await getDoctors(fid);
+      if (latest.current.facilityId !== fid) {
+        return; // another clinic was picked meanwhile
+      }
+      const same = list.find(d => d.id === did);
+      if (!same) {
+        // The doctor is gone (or none was chosen yet): start from the first.
+        latest.current.doctorId = null;
+        setDoctorId(null);
+        setDays(null);
+        setDateIndex(null);
+        setSlot(null);
+        await showDoctors(list, fid);
+        return;
+      }
+      setDoctors({ status: 'ready', data: list });
+      setDepartmentId(departmentIdOf(same));
+
+      const dates = nextOpdDates(same.schedule, today);
+      const fresh = await Promise.all(
+        dates.map(d => getSlots(same.id, fid, toIsoDate(d))),
+      );
+      if (latest.current.doctorId !== same.id) {
+        return; // another doctor was picked meanwhile
+      }
+      setDays({
+        status: 'ready',
+        data: dates.map((date, i) => ({ date, slots: fresh[i] })),
+      });
+      const index = keepDayIndex(fresh, pickedDate);
+      setDateIndex(index);
+      setSlot(
+        index == null
+          ? null
+          : keepSlot(
+              fresh[index],
+              fresh[index].date === pickedDate ? pickedSlot : null,
+            ),
+      );
+    } catch (e) {
+      setRefreshError(userMessage(e, "Couldn't refresh. Please try again."));
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -333,7 +433,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
       Alert.alert(
         booked.token ? 'Booking confirmed' : 'Booking requested',
         booked.token
-          ? `${when}\nYour token: ${booked.token.label}\n\nPlease check in at the OPD desk when you arrive.`
+          ? `${when}\nYour token: ${booked.token.label}\n\nWhen you reach the clinic, tap "I've arrived" in My token, or check in at the OPD desk.`
           : `${when}\n\nThe clinic will confirm your booking and give you a token number.`,
         [{ text: 'OK', onPress: () => navigation.goBack() }],
       );
@@ -385,7 +485,20 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={refresh}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
+            />
+          }
         >
+          {refreshError ? (
+            <Text testID="refresh-error" style={styles.refreshError}>
+              {refreshError}
+            </Text>
+          ) : null}
           {account.status === 'loading' ? (
             <Busy testID="account-loading" />
           ) : account.status === 'error' ? (
@@ -641,7 +754,8 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                     </View>
                     <Text style={styles.previewNote}>
                       Your token number is shown once the booking is confirmed.
-                      Check in at the OPD desk when you arrive.
+                      When you reach the clinic, tap &quot;I've arrived&quot; in My
+                      token, or check in at the OPD desk.
                     </Text>
                   </View>
                 </View>
@@ -1055,6 +1169,15 @@ const styles = StyleSheet.create({
   sectionGap: { marginTop: 22 },
   mutedText: { fontSize: 14, color: colors.muted },
   mutedSmall: { fontSize: 13, color: colors.muted },
+  refreshError: {
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.alertSoft,
+    color: colors.alertText,
+    fontSize: 13,
+  },
 
   // Loading / errors
   busy: { paddingVertical: 24, alignItems: 'center' },

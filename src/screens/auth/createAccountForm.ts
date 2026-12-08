@@ -3,6 +3,7 @@
 // rules are easy to test.
 
 import type { PatientSignUp } from '../../api/auth';
+import { mobileError } from '../../utils/phone';
 import { dobError, dobToIso, type Gender } from '../common/addPatientForm';
 
 export type CreateAccountForm = {
@@ -88,8 +89,9 @@ export function validateCreateAccount(
   if (form.fullName.trim().length < 2) {
     errors.fullName = 'Enter your full name.';
   }
-  if (!/^[6-9]\d{9}$/.test(form.mobile)) {
-    errors.mobile = 'Enter your 10-digit mobile number.';
+  const mobile = mobileError(form.mobile);
+  if (mobile) {
+    errors.mobile = mobile;
   }
   const dob = dobError(form.dob, today);
   if (dob) {

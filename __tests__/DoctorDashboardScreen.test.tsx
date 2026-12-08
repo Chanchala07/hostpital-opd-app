@@ -3,12 +3,13 @@
  */
 
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, type AlertButton } from 'react-native';
 import { AuthContext } from '../src/auth/AuthContext';
 import * as queueApi from '../src/api/queue';
 import DoctorDashboardScreen from '../src/screens/doctor/DoctorDashboardScreen';
 import { NOW, johnsonQueue } from '../test-utils/fixtures';
-import { mount, pinDate, unmountAll } from '../test-utils/render';
+import { flush, mount, pinDate, unmountAll } from '../test-utils/render';
+import ReactTestRenderer from 'react-test-renderer';
 
 jest.mock('../src/api/queue', () => ({
   getQueue: jest.fn(),
@@ -19,6 +20,7 @@ jest.mock('../src/api/queue', () => ({
   completeVisit: jest.fn(),
   setAvailability: jest.fn(),
   checkIn: jest.fn(),
+  skip: jest.fn(),
 }));
 
 const api = queueApi as unknown as Record<string, jest.Mock>;
@@ -241,6 +243,71 @@ test('room free: "Call next patient"; on break it is disabled', async () => {
 
   await s.press('availability-toggle');
   expect(api.setAvailability).toHaveBeenLastCalledWith(2, 'available');
+});
+
+describe('"Call next patient" with someone in the room', () => {
+  test('in consultation: finish the visit first, then the next is called', async () => {
+    api.getVisitId.mockResolvedValue(77);
+    api.completeVisit.mockResolvedValue({
+      data: { calledNext: null, callNextError: null },
+      message: 'Consultation completed',
+    });
+    const s = await renderHome(); // A-11 with the doctor, A-13 waiting
+    expect(s.textIn('call-next')).toBe('Call next patient · A-13');
+    expect(s.isDisabled('call-next')).toBe(false);
+
+    await s.press('call-next');
+    // One patient in the room at a time: the "Finish visit" sheet opens.
+    expect(s.allText()).toContain('Finish visit · A-11 Rohit Kulkarni');
+    expect(api.callNext).not.toHaveBeenCalled();
+    await s.type('diagnosis-input', 'Tension headache');
+    await s.press('complete-call-next');
+    expect(api.completeVisit).toHaveBeenCalledWith(77, {
+      diagnosis: 'Tension headache',
+      callNext: true,
+    });
+  });
+
+  test('called but not in yet: asks, skips them back, calls the next', async () => {
+    const q = johnsonQueue();
+    const kunal = q.items.find(c => c.id === 14)!;
+    api.getQueue.mockResolvedValue({
+      ...q,
+      nowServing: { ...kunal, status: 'called', startedMinutesAgo: null },
+    });
+    api.skip.mockResolvedValue({ data: {}, message: 'A-14 moved back' });
+    api.callNext.mockResolvedValue({ data: {}, message: 'A-13 called' });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const s = await renderHome();
+    expect(s.allText()).toContain('CALLED IN');
+
+    await s.press('call-next');
+    expect(alert).toHaveBeenCalledWith(
+      'Call the next patient?',
+      "A-14 Kunal Shah hasn't come in yet. They'll go back to the waiting list, after the others.",
+      expect.any(Array),
+    );
+    const buttons = alert.mock.calls[0][2] as AlertButton[];
+    expect(buttons.map(b => b.text)).toEqual(['Cancel', 'Skip & call next']);
+    expect(api.skip).not.toHaveBeenCalled(); // nothing until confirmed
+
+    await ReactTestRenderer.act(async () => {
+      buttons[1].onPress?.();
+    });
+    await flush();
+    expect(api.skip).toHaveBeenCalledWith(14);
+    expect(api.callNext).toHaveBeenCalledWith();
+    expect(api.skip.mock.invocationCallOrder[0]).toBeLessThan(
+      api.callNext.mock.invocationCallOrder[0],
+    );
+  });
+
+  test('disabled when no one else is waiting', async () => {
+    api.getQueue.mockResolvedValue(calledQueue()); // A-13 called, none waiting
+    const s = await renderHome();
+    expect(s.textIn('call-next')).toBe('Call next patient');
+    expect(s.isDisabled('call-next')).toBe(true);
+  });
 });
 
 test('"No one is waiting" when the server has nobody to call', async () => {

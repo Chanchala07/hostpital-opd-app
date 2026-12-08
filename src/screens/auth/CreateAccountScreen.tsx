@@ -31,6 +31,7 @@ import {
   DOB_MIN_DATE,
   GENDERS,
   dobFromDate,
+  formatDobInput,
   parseDob,
 } from '../common/addPatientForm';
 import {
@@ -110,8 +111,6 @@ export default function CreateAccountScreen({
   const dobRef = useRef<DateFieldHandle>(null);
   const passwordRef = useRef<TextInputInstance>(null);
   const [genderOpen, setGenderOpen] = useState(false);
-  /** The form is scrolled: a line under the pinned top bar. */
-  const [scrolled, setScrolled] = useState(false);
 
   const set = <K extends keyof CreateAccountForm>(
     key: K,
@@ -214,18 +213,12 @@ export default function CreateAccountScreen({
       // so pad on both platforms: the form shrinks to the space above it.
       behavior="padding"
     >
-      {/* Dark icons on this white page (the sign-in page below uses light). */}
-      <StatusBar barStyle="dark-content" />
+      {/* White status bar icons over the blue header. */}
+      <StatusBar barStyle="light-content" />
 
-      {/* One compact top bar, pinned: back, then the logo and name. The form
+      {/* Blue header bar, pinned: back, then the logo and name. The form
           scrolls under it, never under the status bar. */}
-      <View
-        style={[
-          styles.topBar,
-          { paddingTop: insets.top + 8 },
-          scrolled && styles.topBarScrolled,
-        ]}
-      >
+      <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
         <Pressable
           testID="back"
           onPress={onBack}
@@ -234,10 +227,12 @@ export default function CreateAccountScreen({
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <ArrowLeft size={20} color={colors.navy} />
+          <ArrowLeft size={20} color={colors.white} />
         </Pressable>
         <View style={styles.brand}>
-          <BrandLogo size={32} testID="brand-logo" />
+          <View style={styles.logoTile}>
+            <BrandLogo size={26} testID="brand-logo" />
+          </View>
           <Text style={styles.brandName}>Doctors Booking</Text>
         </View>
       </View>
@@ -249,11 +244,11 @@ export default function CreateAccountScreen({
           { paddingBottom: insets.bottom + 24 },
         ]}
         keyboardShouldPersistTaps="handled"
+        // No white gap above the blue header when pulled down (iOS).
+        bounces={false}
         scrollEventThrottle={16}
         onScroll={e => {
-          const y = e.nativeEvent.contentOffset.y;
-          scrollY.current = y;
-          setScrolled(y > 4);
+          scrollY.current = e.nativeEvent.contentOffset.y;
         }}
         onLayout={e => {
           // Shrinks when the keyboard opens: bring the field back into view.
@@ -263,12 +258,20 @@ export default function CreateAccountScreen({
           }
         }}
       >
-        <Text style={styles.title} accessibilityRole="header">
-          Create your account
-        </Text>
-        <Text style={styles.subtitle}>
-          Already registered at the hospital? Use the same mobile number.
-        </Text>
+        {/* Page header: continues the blue bar, scrolls away under it. */}
+        <View style={styles.header} testID="page-header">
+          <View style={styles.circle} />
+          <Text style={styles.title} accessibilityRole="header">
+            Create your account
+          </Text>
+          <Text style={styles.subtitle}>
+            Already registered at the hospital? Use the same mobile number.
+          </Text>
+        </View>
+        {/* The form's white sheet, rounded over the header. The fields stay
+            direct children of the scroll view, so their positions (used to
+            scroll them into view) are scroll offsets. */}
+        <View style={styles.sheetTop} />
 
         <View {...at('fullName')}>
           <Field label="Full name" error={errors.fullName} id="fullName">
@@ -311,8 +314,8 @@ export default function CreateAccountScreen({
                 maxLength={16}
                 returnKeyType="next"
                 submitBehavior="submit"
-                // "Next" goes on to the date of birth picker.
-                onSubmitEditing={() => dobRef.current?.open()}
+                // "Next" goes on to typing the date of birth.
+                onSubmitEditing={() => dobRef.current?.focus()}
               />
             </View>
             <Text style={styles.hint}>
@@ -323,14 +326,17 @@ export default function CreateAccountScreen({
 
         <View {...at('dob')} style={styles.gap}>
           <Field label="Date of birth" error={errors.dob} id="dob">
-            {/* Picked, not typed: the form keeps it as "DD/MM/YYYY". */}
+            {/* Typed (slashes added as you type) or picked from the
+                calendar: either way the form keeps "DD/MM/YYYY". */}
             <DateField
               testID="dob-input"
               ref={dobRef}
-              value={parseDob(form.dob)}
-              onChange={date => set('dob', dobFromDate(date))}
+              {...typingIn('dob')}
+              value={form.dob}
+              onChangeText={t => set('dob', formatDobInput(t))}
+              toDate={parseDob}
               formatDate={dobFromDate}
-              placeholder="DD / MM / YYYY"
+              placeholder="DD/MM/YYYY"
               title="Date of birth"
               minimumDate={DOB_MIN_DATE}
               maximumDate={startOfToday()}
@@ -523,35 +529,73 @@ export default function CreateAccountScreen({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.white },
   scroll: { flexGrow: 1, paddingHorizontal: 24 },
+  // Blue header: pinned bar + page title
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    paddingHorizontal: 24,
-    paddingBottom: 10,
-    backgroundColor: colors.white,
-    borderBottomWidth: 1,
-    borderBottomColor: 'transparent',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    backgroundColor: colors.primary,
   },
-  topBarScrolled: { borderBottomColor: colors.border },
   back: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.primarySoft,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  brandName: { fontSize: 17, fontWeight: '800', color: colors.navy },
-  title: { marginTop: 14, fontSize: 24, fontWeight: '800', color: colors.navy },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  logoTile: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandName: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: colors.white,
+    letterSpacing: 0.2,
+  },
+  header: {
+    // Full width: cancels the form's side padding.
+    marginHorizontal: -24,
+    paddingHorizontal: 24,
+    paddingTop: 10,
+    // Room for the sheet's rounded top, which overlaps it.
+    paddingBottom: 46,
+    backgroundColor: colors.primary,
+    overflow: 'hidden',
+  },
+  circle: {
+    position: 'absolute',
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    right: -60,
+    bottom: -80,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  title: { fontSize: 24, fontWeight: '800', color: colors.white },
   subtitle: {
     marginTop: 6,
-    marginBottom: 24,
     fontSize: 14,
     lineHeight: 20,
-    color: colors.muted,
+    color: 'rgba(255,255,255,0.88)',
+  },
+  sheetTop: {
+    marginHorizontal: -24,
+    marginTop: -24,
+    marginBottom: 4,
+    height: 24,
+    backgroundColor: colors.white,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
   },
   gap: { marginTop: 18 },
   hint: { marginTop: 2, fontSize: 12, color: colors.muted },
