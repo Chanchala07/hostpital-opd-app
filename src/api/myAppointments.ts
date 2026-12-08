@@ -38,6 +38,24 @@ export type QueueStatus = {
   late: boolean;
 };
 
+/** One token in the live queue (no names: other patients show as "Patient"). */
+export type LiveQueueRow = {
+  token: string | null;
+  status: 'with_doctor' | 'called' | 'next' | 'waiting' | 'not_arrived';
+  /** "With doctor", "Next", "Waiting"… */
+  statusLabel: string;
+  who: 'patient' | 'you' | 'after_you';
+};
+
+/** Today's queue of the doctor around me. */
+export type LiveQueue = {
+  /** Token in the room, e.g. "A-8". */
+  nowServing: string | null;
+  rows: LiveQueueRow[];
+  /** Patients left out of a long line, between the 2nd and 3rd row. */
+  hiddenAhead: number;
+};
+
 export type StatusStep = {
   key: 'booked' | 'confirmed' | 'checked_in' | 'in_consultation';
   label: string;
@@ -57,6 +75,8 @@ export type TimelineEvent = {
 export type MyAppointmentDetail = MyAppointment & {
   /** null once seen / closed (or before confirmation). */
   queueStatus: QueueStatus | null;
+  /** Today, while I'm in the line; null otherwise (missing from older servers). */
+  liveQueue?: LiveQueue | null;
   steps: StatusStep[];
   timeline: TimelineEvent[];
 };

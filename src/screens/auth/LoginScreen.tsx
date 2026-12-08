@@ -24,12 +24,11 @@ import {
 } from 'lucide-react-native';
 import BrandLogo from '../../components/BrandLogo';
 import { colors } from '../../theme/colors';
+import { mobileInput } from '../../utils/phone';
 
-/** "98765 43210", "+91 98765-43210" → "9876543210"; null if not a mobile number. */
-const toMobile = (value: string) => {
-  const digits = value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
-  return /^[6-9]\d{9}$/.test(digits) ? digits : null;
-};
+/** The field's 10 digits as a mobile number (starts with 6–9), else null. */
+const toMobile = (digits: string) =>
+  /^[6-9]\d{9}$/.test(digits) ? digits : null;
 
 type Props = {
   /** Resolves when signed in; throw an Error to show its message. */
@@ -159,17 +158,21 @@ export default function LoginScreen({
               testID="mobile-input"
               style={styles.input}
               value={phone}
+              // Digits only, 10 at most; a pasted "+91 98765 43210" keeps
+              // the 10-digit number.
               onChangeText={text => {
-                setPhone(text);
+                setPhone(mobileInput(text));
                 setError(null);
               }}
-              placeholder="98765 43210"
+              placeholder="98XXXXXXXX"
               placeholderTextColor={colors.placeholder}
-              keyboardType="phone-pad"
+              keyboardType="number-pad"
               autoCorrect={false}
               autoComplete="tel"
               textContentType="telephoneNumber"
-              maxLength={16}
+              // Room for a pasted number with +91 and spaces; what's kept
+              // is never more than 10 digits.
+              maxLength={15}
               returnKeyType="next"
               onSubmitEditing={() => passwordRef.current?.focus()}
               {...focusProps('mobile')}

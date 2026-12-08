@@ -30,6 +30,9 @@ import {
   type PatientProfileDto,
 } from '../../api/profile';
 import Avatar from '../../components/Avatar';
+import { SelectField } from '../../components/FormControls';
+import { SegmentedTabs } from '../../components/ListControls';
+import SelectSheet from '../../components/SelectSheet';
 import type { RootStackParamList } from '../../navigation/types';
 import { avatarPalette, colors } from '../../theme/colors';
 import {
@@ -49,9 +52,14 @@ import {
   freeSlots,
   isBookable,
   nextOpdDates,
+  periodOf,
+  PERIOD_LABELS,
   sessionsLabel,
+  SLOTS_COLLAPSED,
+  slotsByPeriod,
   toIsoDate,
   visitTypeFor,
+  type DayPeriod,
 } from './bookingHelpers';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookAppointment'>;
@@ -63,7 +71,8 @@ type Load<T> =
 
 type DayEntry = { date: Date; slots: DaySlots };
 
-const SLOTS_PER_ROW = 3;
+/** Slots per row: 4 keeps a long OPD day short. */
+const SLOTS_PER_ROW = 4;
 
 /** Slot problems that mean "pick again": reload that day's slots. */
 const STALE_SLOT_CODES = ['SLOT_FULL', 'SLOT_PAST', 'SLOT_INVALID'];
@@ -85,6 +94,8 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   >({ status: 'loading' });
   const [patientId, setPatientId] = useState<number | null>(null);
   const [facilityId, setFacilityId] = useState<number | null>(null);
+  /** The clinic dropdown's list is open. */
+  const [clinicPickerOpen, setClinicPickerOpen] = useState(false);
   const [doctors, setDoctors] = useState<Load<PortalDoctor[]> | null>(null);
   const [departmentId, setDepartmentId] = useState<number | null>(null);
   const [doctorId, setDoctorId] = useState<number | null>(null);
@@ -405,16 +416,16 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                 />
               ) : null}
               {ready.facilities.length > 1 ? (
-                <ChipSection
-                  label="Clinic"
-                  testIDPrefix="facility"
-                  options={ready.facilities.map(f => ({
-                    id: f.id,
-                    label: f.name,
-                  }))}
-                  value={facilityId}
-                  onSelect={id => loadDoctors(id)}
-                />
+                <View style={styles.chipSection}>
+                  <Text style={styles.sectionLabel}>Clinic</Text>
+                  <SelectField
+                    testID="facility-select"
+                    value={facility?.name ?? null}
+                    placeholder="Select a clinic"
+                    onPress={() => setClinicPickerOpen(true)}
+                    accessibilityLabel="Clinic"
+                  />
+                </View>
               ) : null}
 
               {doctors?.status === 'loading' ? (
@@ -545,7 +556,9 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                               {sessionsLabel(day.slots.sessions)}
                             </Text>
                           </View>
-                          <SlotGrid
+                          <SlotPicker
+                            // A new day / doctor starts on its own tab.
+                            key={`${doctor?.id}-${day.slots.date}`}
                             slots={day.slots.slots}
                             selected={slot}
                             onSelect={time => {
@@ -682,6 +695,26 @@ export default function BookAppointmentScreen({ navigation }: Props) {
           </View>
         ) : null}
       </KeyboardAvoidingView>
+
+      {/* Clinic dropdown: pick one, its doctors load. */}
+      <SelectSheet
+        visible={clinicPickerOpen}
+        title="Choose a clinic"
+        options={(ready?.facilities ?? []).map(f => ({
+          value: f.id,
+          label: f.name,
+          hint: [f.address, f.city].filter(Boolean).join(', ') || undefined,
+        }))}
+        value={facilityId}
+        onPick={id => {
+          setClinicPickerOpen(false);
+          if (id !== facilityId) {
+            loadDoctors(id);
+          }
+        }}
+        onClose={() => setClinicPickerOpen(false)}
+        testIDPrefix="facility"
+      />
     </View>
   );
 }
@@ -828,6 +861,87 @@ function DoctorCard({
         {selected ? <View style={styles.radioDot} /> : null}
       </View>
     </Pressable>
+  );
+}
+
+/**
+ * The day's time slots, kept short: past ones hidden, one part of the day at
+ * a time (Morning / Afternoon / Evening tabs), 3 rows until "Show all".
+ */
+function SlotPicker({
+  slots,
+  selected,
+  onSelect,
+}: {
+  slots: SlotDto[];
+  selected: string | null;
+  onSelect: (time: string) => void;
+}) {
+  const groups = slotsByPeriod(slots);
+
+  // First shown: the part of the day with the selected slot, else the first
+  // one with a free slot.
+  const selectedPeriod = selected ? periodOf(selected) : null;
+  const startPeriod =
+    groups.find(g => g.period === selectedPeriod)?.period ??
+    groups.find(g => g.free > 0)?.period ??
+    groups[0]?.period;
+  const [period, setPeriod] = useState<DayPeriod | null>(null);
+  // Starts open if the selected slot is further down; then it's the user's.
+  const [showAll, setShowAll] = useState(
+    () =>
+      (groups
+        .find(g => g.period === startPeriod)
+        ?.slots.findIndex(s => s.time === selected) ?? -1) >= SLOTS_COLLAPSED,
+  );
+  const active =
+    groups.find(g => g.period === (period ?? startPeriod)) ?? groups[0];
+
+  if (!active) {
+    return (
+      <Text testID="no-slots-left" style={styles.mutedText}>
+        No more slots on this day.
+      </Text>
+    );
+  }
+
+  const longList = active.slots.length > SLOTS_COLLAPSED;
+  const shown =
+    showAll || !longList
+      ? active.slots
+      : active.slots.slice(0, SLOTS_COLLAPSED);
+
+  return (
+    <View style={styles.slotPicker}>
+      {groups.length > 1 ? (
+        <SegmentedTabs
+          testIDPrefix="period"
+          options={groups.map(g => ({
+            key: g.period,
+            label: `${PERIOD_LABELS[g.period]} · ${g.free}`,
+          }))}
+          value={active.period}
+          onChange={key => {
+            setPeriod(key);
+            setShowAll(false);
+          }}
+        />
+      ) : null}
+      <SlotGrid slots={shown} selected={selected} onSelect={onSelect} />
+      {longList ? (
+        <Pressable
+          testID="slots-toggle"
+          onPress={() => setShowAll(v => !v)}
+          hitSlop={8}
+          style={styles.slotsToggle}
+          accessibilityRole="button"
+        >
+          <Text style={styles.slotsToggleText}>
+            {showAll ? 'Show fewer' : `Show all ${active.slots.length} slots`}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -1046,11 +1160,12 @@ const styles = StyleSheet.create({
   dateLeft: { fontSize: 11, color: colors.muted },
 
   // Slots
-  slotGrid: { gap: 10 },
-  slotRow: { flexDirection: 'row', gap: 10 },
+  slotPicker: { gap: 12 },
+  slotGrid: { gap: 8 },
+  slotRow: { flexDirection: 'row', gap: 8 },
   slot: {
     flex: 1,
-    height: 46,
+    height: 40,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: colors.border,
@@ -1066,7 +1181,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  slotText: { fontSize: 14, fontWeight: '500', color: colors.text },
+  slotText: { fontSize: 13, fontWeight: '500', color: colors.text },
+  slotsToggle: { alignSelf: 'center', paddingVertical: 4 },
+  slotsToggleText: { fontSize: 14, fontWeight: '600', color: colors.primary },
   slotTextUnavailable: {
     color: colors.placeholder,
     textDecorationLine: 'line-through',

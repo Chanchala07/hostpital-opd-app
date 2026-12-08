@@ -41,10 +41,12 @@ export type TokenView = {
   live: boolean;
 };
 
+/** "Room 103", whether the room is saved as "103" or "Room 103". */
+export const roomName = (opdRoom: string | null) =>
+  opdRoom ? `Room ${opdRoom.replace(/^room\s+/i, '')}` : null;
+
 const roomOf = (a: MyAppointmentDetail) =>
-  a.doctor.opdRoom
-    ? `Room ${a.doctor.opdRoom.replace(/^room\s+/i, '')}`
-    : "the doctor's cabin";
+  roomName(a.doctor.opdRoom) ?? "the doctor's cabin";
 
 export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
   const q = a.queueStatus;
@@ -178,7 +180,7 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
       ? 'NOT ARRIVED YET'
       : 'CONFIRMED',
     queueNote: arrived
-      ? "We'll tell you when you're next."
+      ? "We'll notify you when 1 patient is ahead."
       : isToday
       ? 'Check in at the desk when you arrive to keep your place.'
       : `Your slot is ${slot}. Your place in the queue shows on the day.`,

@@ -73,7 +73,25 @@ test('asks for a mobile number, not an email', async () => {
   expect(text()).not.toContain('"Email"');
   expect(text()).toContain('Mobile number');
   expect(text()).toContain('+91');
-  expect(byId('mobile-input').props.keyboardType).toBe('phone-pad');
+  expect(byId('mobile-input').props.keyboardType).toBe('number-pad');
+});
+
+test('the mobile field takes digits only, 10 at most', async () => {
+  const { byId, act } = await renderLogin();
+  const typeMobile = (text: string) =>
+    act(() => byId('mobile-input').props.onChangeText(text));
+
+  await typeMobile('98765abc-43');
+  expect(byId('mobile-input').props.value).toBe('9876543');
+  await typeMobile('9797979797979797'); // 16 digits
+  expect(byId('mobile-input').props.value).toBe('9797979797');
+  await typeMobile('98765432101'); // an 11th digit typed
+  expect(byId('mobile-input').props.value).toBe('9876543210');
+  // Pasted with the country code or a leading 0: the 10-digit number.
+  await typeMobile('+91 98765 43210');
+  expect(byId('mobile-input').props.value).toBe('9876543210');
+  await typeMobile('09876543210');
+  expect(byId('mobile-input').props.value).toBe('9876543210');
 });
 
 test('rejects something that is not a mobile number', async () => {

@@ -40,7 +40,10 @@ test.each([
   ['+91 98765-43210', '9876543210'],
   ['919876543210', '9876543210'],
   ['98765432109', '9876543210'],
+  ['09876543210', '9876543210'],
   ['98a76', '9876'],
+  // A number that starts with 91 keeps its digits when one too many is typed.
+  ['91234567890', '9123456789'],
 ])('mobile number "%s" → "%s"', (typed, kept) => {
   expect(mobileInput(typed)).toBe(kept);
 });
