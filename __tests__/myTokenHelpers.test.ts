@@ -25,13 +25,13 @@ describe('pickCurrent', () => {
 });
 
 describe('tokenView', () => {
-  test('booked today, not here yet: estimate, people ahead, check in at the desk', () => {
+  test('booked today, not here yet: estimate, people ahead, check in when they reach the clinic', () => {
     const v = tokenView(myDetail(1), TODAY);
     expect(v.headline).toBe('NOT ARRIVED YET');
     expect(v.banner).toMatchObject({
       tone: 'success',
       title: 'Appointment confirmed',
-      body: 'Check in at the desk when you arrive.',
+      body: 'Check in when you reach the clinic.',
     });
     expect(v).toMatchObject({
       estimatedTime: '10:50 AM',
@@ -90,7 +90,7 @@ describe('tokenView', () => {
     });
   });
 
-  test('late and not in the line: check in at the desk to get back in', () => {
+  test('late and not in the line: check in to get back in', () => {
     const v = tokenView(
       myDetail(1, {
         queueStatus: {

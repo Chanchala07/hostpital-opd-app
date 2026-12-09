@@ -162,14 +162,49 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
   const queue = load.status === 'ready' ? load.queue : null;
   const doctorName = queue?.doctor.fullName ?? user?.name ?? 'Doctor';
 
-  const callNext = () =>
-    run(async () => {
-      const result = await queueApi.callNext();
-      if (result.data === null) {
-        Alert.alert('No one is waiting', result.message);
-      }
-      return result;
-    });
+  /** Calls the first waiting patient (the room must be free). */
+  const callFirstWaiting = async () => {
+    const result = await queueApi.callNext();
+    if (result.data === null) {
+      Alert.alert('No one is waiting', result.message);
+    }
+    return result;
+  };
+
+  /**
+   * "Call next patient". The server allows one patient in the room, so with
+   * someone there it first makes room:
+   * - with the doctor → finish the visit ("Complete & call next" in the sheet);
+   * - called but not in yet → back to the waiting list, then call the next.
+   */
+  const callNext = (current: QueueCard | null) => {
+    if (!current) {
+      run(callFirstWaiting);
+      return;
+    }
+    if (current.status === 'in_consultation') {
+      setCompleting(current);
+      return;
+    }
+    const who = [current.token?.label, current.patient.fullName]
+      .filter(Boolean)
+      .join(' ');
+    Alert.alert(
+      'Call the next patient?',
+      `${who} hasn't come in yet. They'll go back to the waiting list, after the others.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Skip & call next',
+          onPress: () =>
+            run(async () => {
+              await queueApi.skip(current.id);
+              return callFirstWaiting();
+            }),
+        },
+      ],
+    );
+  };
 
   const start = (card: QueueCard) =>
     run(async () => {
@@ -308,7 +343,8 @@ function Dashboard({
   now: Date;
   busy: boolean;
   onToggleAvailability: () => void;
-  onCallNext: () => void;
+  /** With the patient in the room, if any (they're dealt with first). */
+  onCallNext: (current: QueueCard | null) => void;
   onRecall: (card: QueueCard) => void;
   onStart: (card: QueueCard) => void;
   onPrescribe: (card: QueueCard) => void;
@@ -319,8 +355,18 @@ function Dashboard({
   onOpenRecord: (card: QueueCard) => void;
   onSeeAll: () => void;
 }) {
-  const { doctor, stats, nowServing: patient, line, late } = queue;
+  const { doctor, stats, nowServing: patient, line, late, waiting } = queue;
   const available = doctor.availability.status === 'available';
+  /** First in the waiting room (checked in): who "Call next" brings in. */
+  const next = waiting[0] ?? null;
+  const callNextLabel = next?.token
+    ? `Call next patient · ${next.token.label}`
+    : 'Call next patient';
+  const breakNote = !available ? (
+    <Text style={styles.roomNote}>
+      You're on break. Switch to Available to call patients.
+    </Text>
+  ) : null;
   const room = doctor.opdRoom ?? 'OPD';
   const hours =
     doctor.sessions
@@ -489,6 +535,17 @@ function Dashboard({
                 </>
               )}
             </View>
+
+            {/* Also with someone in the room: finishes / skips them first. */}
+            <RoomButton
+              testID="call-next"
+              label={callNextLabel}
+              icon={Volume1}
+              kind="ghost"
+              disabled={busy || !next || !available}
+              onPress={() => onCallNext(patient)}
+            />
+            {breakNote}
           </>
         ) : (
           <>
@@ -499,17 +556,13 @@ function Dashboard({
             </Text>
             <RoomButton
               testID="call-next"
-              label="Call next patient"
+              label={callNextLabel}
               icon={Volume1}
               kind="solid"
               disabled={busy || stats.waiting === 0 || !available}
-              onPress={onCallNext}
+              onPress={() => onCallNext(null)}
             />
-            {!available ? (
-              <Text style={styles.roomNote}>
-                You're on break. Switch to Available to call patients.
-              </Text>
-            ) : null}
+            {breakNote}
           </>
         )}
       </View>

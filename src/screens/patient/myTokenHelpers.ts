@@ -133,10 +133,10 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
       banner: {
         tone: 'danger',
         title: 'You missed your slot',
-        body: `Your ${slot} slot has passed. Check in at the desk when you arrive and they'll put you back in the queue.`,
+        body: `Your ${slot} slot has passed. Check in when you arrive and you'll be put back in the queue.`,
       },
       headline: 'LATE',
-      queueNote: "You're not in the queue until you check in at the desk.",
+      queueNote: "You're not in the queue until you check in.",
     };
   }
   if (q?.upNext) {
@@ -159,7 +159,7 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
         title: 'Your time has moved',
         body: `You hadn't checked in by your ${moved} slot, so you were moved to ${slot}. Estimated time: ${base.estimatedTime}.`,
       },
-      queueNote: 'Check in at the desk as soon as you arrive.',
+      queueNote: 'Check in as soon as you arrive.',
     };
   }
   const arrived = a.status === 'checked_in';
@@ -171,7 +171,7 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
       body: arrived
         ? null
         : isToday
-        ? 'Check in at the desk when you arrive.'
+        ? 'Check in when you reach the clinic.'
         : null,
     },
     headline: arrived
@@ -182,7 +182,7 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
     queueNote: arrived
       ? "We'll notify you when 1 patient is ahead."
       : isToday
-      ? 'Check in at the desk when you arrive to keep your place.'
+      ? 'Check in when you arrive to keep your place.'
       : `Your slot is ${slot}. Your place in the queue shows on the day.`,
   };
 }

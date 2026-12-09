@@ -13,6 +13,7 @@ export type NotificationType =
   | 'booking_request'
   | 'consultation_completed'
   | 'doctor_availability'
+  | 'patient_arrived'
   | (string & {});
 
 export type AppNotification = {

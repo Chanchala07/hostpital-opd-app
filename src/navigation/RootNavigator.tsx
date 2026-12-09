@@ -43,6 +43,8 @@ const QUEUE_TYPES = [
   'booking_confirmed',
   'appointment_booked',
   'consultation_completed',
+  // A patient checked themself in from the app (to the doctor and the desk).
+  'patient_arrived',
 ];
 
 /** A banner or push tapped: open the screen it is about. */

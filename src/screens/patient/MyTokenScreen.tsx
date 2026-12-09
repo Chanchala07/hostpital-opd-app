@@ -11,9 +11,10 @@ import {
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Bell, Check, RotateCw } from 'lucide-react-native';
+import { ArrowLeft, Bell, Check, MapPin, RotateCw } from 'lucide-react-native';
 import {
   cancelMyAppointment,
+  checkInMyAppointment,
   getMyAppointment,
   listMyAppointments,
   type MyAppointmentDetail,
@@ -62,6 +63,7 @@ export default function MyTokenScreen({ navigation, route }: Props) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [arriving, setArriving] = useState(false);
   /** The appointment being tracked (picked once, or passed in). */
   const trackedId = useRef<number | null>(route.params?.appointmentId ?? null);
   const mounted = useRef(true);
@@ -182,6 +184,42 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             } finally {
               if (mounted.current) {
                 setCancelling(false);
+              }
+            }
+          },
+        },
+      ],
+    );
+
+  /** "I've arrived": asks first, since the doctor may call them soon after. */
+  const arrive = (a: MyAppointmentDetail) =>
+    Alert.alert(
+      `Are you at ${a.facility.name}?`,
+      "Only tap this when you're at the clinic. You'll join the waiting line and the doctor may call you soon.",
+      [
+        { text: 'Not yet', style: 'cancel' },
+        {
+          text: "Yes, I'm here",
+          onPress: async () => {
+            setArriving(true);
+            try {
+              const updated = await checkInMyAppointment(a.id);
+              if (mounted.current) {
+                setLoad({
+                  status: 'ready',
+                  appointment: updated,
+                  updatedAt: Date.now(),
+                });
+              }
+            } catch (e) {
+              Alert.alert(
+                'Could not check in',
+                userMessage(e, 'Please try again, or check in at the desk.'),
+              );
+              refresh();
+            } finally {
+              if (mounted.current) {
+                setArriving(false);
               }
             }
           },
@@ -344,6 +382,53 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             </Text>
           </View>
 
+          {/* I've arrived: the patient checks themself in at the clinic */}
+          {appointment.selfCheckIn ? (
+            <View style={styles.arriveBox}>
+              <Pressable
+                testID="i-have-arrived"
+                onPress={() => arrive(appointment)}
+                disabled={!appointment.selfCheckIn.open || arriving}
+                style={({ pressed }) => [
+                  styles.arriveButton,
+                  !appointment.selfCheckIn?.open && styles.arriveButtonOff,
+                  (pressed || arriving) && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{
+                  disabled: !appointment.selfCheckIn.open || arriving,
+                  busy: arriving,
+                }}
+              >
+                {arriving ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <MapPin
+                    size={20}
+                    color={
+                      appointment.selfCheckIn.open
+                        ? colors.white
+                        : colors.placeholder
+                    }
+                  />
+                )}
+                <Text
+                  style={[
+                    styles.arriveText,
+                    !appointment.selfCheckIn.open && styles.arriveTextOff,
+                  ]}
+                >
+                  {arriving ? 'Checking in…' : "I've arrived at the clinic"}
+                </Text>
+              </Pressable>
+              <Text style={styles.arriveHint} testID="arrive-hint">
+                {appointment.selfCheckIn.open
+                  ? 'Tap when you reach the clinic. The desk can also check you in.'
+                  : `You can check in from ${appointment.selfCheckIn.opensAtLabel}, an hour before your appointment.`}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Place in the queue: the live queue today, else the slot */}
           {appointment.liveQueue?.rows.length ? (
             <LiveQueueCard
@@ -409,7 +494,7 @@ function updatedLabel(nowMs: number, updatedAt: number) {
 const STEP_HINTS: Record<StatusStep['key'], string> = {
   booked: '',
   confirmed: 'Waiting for the clinic',
-  checked_in: 'Check in at the desk when you arrive',
+  checked_in: 'Check in when you arrive',
   in_consultation: 'When the doctor calls you in',
 };
 
@@ -747,6 +832,26 @@ const styles = StyleSheet.create({
   stepTitleUpcoming: { color: colors.placeholder },
   stepDetail: { marginTop: 1, fontSize: 13, color: colors.muted },
   stepDetailUpcoming: { color: colors.placeholder },
+
+  // I've arrived
+  arriveBox: { gap: 8 },
+  arriveButton: {
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: colors.success,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  arriveButtonOff: {
+    backgroundColor: colors.slotDisabled,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  arriveText: { fontSize: 16, fontWeight: '700', color: colors.white },
+  arriveTextOff: { color: colors.placeholder },
+  arriveHint: { textAlign: 'center', fontSize: 13, color: colors.muted },
 
   // Cancel
   cancelButton: {
