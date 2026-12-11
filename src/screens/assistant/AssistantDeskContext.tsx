@@ -42,7 +42,7 @@ export type DeskActions = {
 type DeskContextValue = {
   load: LoadState;
   desk: DeskData;
-  /** Last thing the desk did, from the server ("A-12 called to Room 103"). */
+  /** Last thing the desk did, from the server ("P-12 called to Room 103"). */
   lastAnnouncement: string | null;
   /** An action is running: disable the buttons. */
   busy: boolean;

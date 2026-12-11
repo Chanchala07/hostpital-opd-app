@@ -88,6 +88,18 @@ describe('tokenView', () => {
       title: 'Your time has moved',
       body: "You hadn't checked in by your 10:15 AM slot, so you were moved to 11:00 AM. Estimated time: 11:05 AM.",
     });
+    // The booked time is the slot they picked, not the one they were moved to.
+    expect(v).toMatchObject({ bookedTime: '10:15 AM', movedTo: '11:00 AM' });
+  });
+
+  test('booked time: the slot picked, apart from the estimate', () => {
+    expect(tokenView(myDetail(1), TODAY)).toMatchObject({
+      bookedTime: '10:30 AM',
+      movedTo: null,
+      estimatedTime: '10:50 AM',
+    });
+    const noSlot = myDetail(1, { slotTime: null, slotLabel: null });
+    expect(tokenView(noSlot, TODAY).bookedTime).toBeNull();
   });
 
   test('late and not in the line: check in to get back in', () => {

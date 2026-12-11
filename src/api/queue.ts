@@ -103,7 +103,6 @@ export type QueueSnapshot = {
     fullName: string;
     departmentName: string | null;
     opdRoom: string | null;
-    tokenPrefix: string | null;
     consultMinutes: number;
     availability: { status: DoctorAvailability; label: string };
     sessions: OpdSessionDto[];
@@ -202,7 +201,7 @@ export type VisitSummary = {
     diagnosis: string | null;
     /** "YYYY-MM-DD" */
     followUpDate: string | null;
-    /** "A-12" */
+    /** "P-12" */
     token: string | null;
     startedAt: string | null;
     completedAt: string | null;

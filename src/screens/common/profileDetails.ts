@@ -127,7 +127,6 @@ function staffDetails(me: StaffMe): ProfileDetails {
           rows: [
             clinic,
             { label: 'Room', value: orEmpty(d.opdRoom) },
-            { label: 'Token prefix', value: orEmpty(d.tokenPrefix) },
             {
               label: 'Consultation fee',
               value:
@@ -193,11 +192,17 @@ function patientDetails(me: PatientMe, today: Date): ProfileDetails {
         title: 'Personal',
         rows: [
           { label: 'Patient ID', value: self.patientCode },
+          // Not known yet for a patient the clinic registered with name + number only.
           {
             label: 'Date of birth',
-            value: birthdayLabel(self.dateOfBirth, today),
+            value: self.dateOfBirth
+              ? birthdayLabel(self.dateOfBirth, today)
+              : EMPTY,
           },
-          { label: 'Gender', value: GENDERS[self.gender] ?? EMPTY },
+          {
+            label: 'Gender',
+            value: (self.gender && GENDERS[self.gender]) || EMPTY,
+          },
         ],
       },
       {
@@ -223,7 +228,8 @@ function patientDetails(me: PatientMe, today: Date): ProfileDetails {
       title: 'Family members',
       rows: family.map(p => ({
         label: p.fullName,
-        value: `${p.patientCode} · ${p.age} yrs`,
+        value:
+          p.age != null ? `${p.patientCode} · ${p.age} yrs` : p.patientCode,
       })),
     });
   }

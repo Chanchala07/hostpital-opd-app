@@ -450,7 +450,9 @@ function AppointmentCard({
           </View>
         </View>
         <Text style={styles.meta}>
-          {`${a.patient.ageGender} · ${a.patient.patientCode}`}
+          {[a.patient.ageGender, a.patient.patientCode]
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
         {a.reason ? <Text style={styles.reason}>{a.reason}</Text> : null}
         <View style={styles.tagRow}>

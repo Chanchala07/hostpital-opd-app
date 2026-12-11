@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,10 +12,19 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, CalendarCheck } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Building2,
+  CalendarCheck,
+  CalendarDays,
+  ChevronRight,
+  SearchX,
+} from 'lucide-react-native';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
   bookAppointment,
   getDoctors,
@@ -31,13 +42,15 @@ import {
   type PatientProfileDto,
 } from '../../api/profile';
 import Avatar from '../../components/Avatar';
+import DatePickerSheet from '../../components/DatePickerSheet';
 import { SelectField } from '../../components/FormControls';
-import { SegmentedTabs } from '../../components/ListControls';
+import { SearchBox, SegmentedTabs } from '../../components/ListControls';
 import SelectSheet from '../../components/SelectSheet';
 import type { RootStackParamList } from '../../navigation/types';
 import { avatarPalette, colors } from '../../theme/colors';
 import {
   dateParts,
+  formatShortDate,
   formatSlotTime,
   isSameDay,
   monthName,
@@ -54,15 +67,19 @@ import {
   isBookable,
   keepDayIndex,
   keepSlot,
+  lastBookableDate,
   nextOpdDates,
   periodOf,
   PERIOD_LABELS,
+  searchDoctors,
   sessionsLabel,
   SLOTS_COLLAPSED,
   slotsByPeriod,
   toIsoDate,
   visitTypeFor,
+  type ClinicDoctors,
   type DayPeriod,
+  type DoctorMatch,
 } from './bookingHelpers';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookAppointment'>;
@@ -72,7 +89,12 @@ type Load<T> =
   | { status: 'error'; message: string }
   | { status: 'ready'; data: T };
 
-type DayEntry = { date: Date; slots: DaySlots };
+type DayEntry = {
+  date: Date;
+  slots: DaySlots;
+  /** Picked from the calendar (shown in the last tile). */
+  picked?: boolean;
+};
 
 /** Slots per row: 4 keeps a long OPD day short. */
 const SLOTS_PER_ROW = 4;
@@ -104,6 +126,12 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const [doctorId, setDoctorId] = useState<number | null>(null);
   const [days, setDays] = useState<Load<DayEntry[]> | null>(null);
   const [dateIndex, setDateIndex] = useState<number | null>(null);
+  /** iOS: the calendar sheet is open, turned to this date. */
+  const [calendarDraft, setCalendarDraft] = useState<Date | null>(null);
+  /** Loading the slots of a date picked from the calendar. */
+  const [picking, setPicking] = useState(false);
+  /** Why a picked date can't be booked (no OPD, full, couldn't load). */
+  const [dateNote, setDateNote] = useState<string | null>(null);
   const [slot, setSlot] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [problemText, setProblemText] = useState('');
@@ -113,6 +141,15 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   /** Pull to refresh failed: the last loaded options stay on screen. */
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  /** The search box: doctor or clinic name. */
+  const [query, setQuery] = useState('');
+  /** Every clinic's doctors, loaded when a search starts. */
+  const [directory, setDirectory] = useState<Load<ClinicDoctors[]> | null>(
+    null,
+  );
+  /** Counts directory loads, so an older one doesn't overwrite a newer one. */
+  const directoryRun = useRef(0);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   // The latest choice, so a slow answer for an earlier choice is ignored.
   const latest = useRef<{ facilityId: number | null; doctorId: number | null }>(
@@ -127,6 +164,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
       setDateIndex(null);
       setSlot(null);
       setError(null);
+      setDateNote(null);
       const dates = nextOpdDates(doctor.schedule, today);
       if (dates.length === 0) {
         setDays({ status: 'ready', data: [] });
@@ -159,13 +197,19 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     [today],
   );
 
-  /** Shows a clinic's doctors and selects the first department's first doctor. */
+  /**
+   * Shows a clinic's doctors and selects the first department's first doctor,
+   * or the doctor picked from the search (`doctorPick`) with their department.
+   */
   const showDoctors = useCallback(
-    async (list: PortalDoctor[], fid: number) => {
+    async (list: PortalDoctor[], fid: number, doctorPick?: number) => {
       setDoctors({ status: 'ready', data: list });
-      const department = departmentsOf(list)[0];
-      setDepartmentId(department?.id ?? null);
-      const first = list.find(d => departmentIdOf(d) === department?.id);
+      const picked = list.find(d => d.id === doctorPick);
+      const department = picked
+        ? departmentIdOf(picked)
+        : departmentsOf(list)[0]?.id ?? null;
+      setDepartmentId(department);
+      const first = picked ?? list.find(d => departmentIdOf(d) === department);
       if (first) {
         await chooseDoctor(first, fid);
       }
@@ -220,6 +264,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         status: 'ready',
         data: { profiles: me.profiles, facilities: clinics },
       });
+      setDirectory(null); // the next search loads these clinics' doctors
       setPatientId(selfProfile(me)?.id ?? null);
       if (me.profiles.length > 0 && clinics.length > 0) {
         await loadDoctors(clinics[0].id);
@@ -236,6 +281,74 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     loadAccount();
   }, [loadAccount]);
 
+  /** Every clinic's doctors, for the search (read only, same API as above). */
+  const loadDirectory = useCallback(async (facilities: Facility[]) => {
+    const run = ++directoryRun.current;
+    setDirectory({ status: 'loading' });
+    try {
+      const lists = await Promise.all(facilities.map(f => getDoctors(f.id)));
+      if (run === directoryRun.current) {
+        setDirectory({
+          status: 'ready',
+          data: facilities.map((facility, i) => ({
+            facility,
+            doctors: lists[i],
+          })),
+        });
+      }
+    } catch (e) {
+      if (run === directoryRun.current) {
+        setDirectory({
+          status: 'error',
+          message: userMessage(e, 'Could not search doctors.'),
+        });
+      }
+    }
+  }, []);
+
+  const searching = query.trim().length > 0;
+  const allClinics =
+    account.status === 'ready' ? account.data.facilities : null;
+  useEffect(() => {
+    if (searching && directory == null && allClinics) {
+      loadDirectory(allClinics);
+    }
+  }, [searching, directory, allClinics, loadDirectory]);
+
+  /**
+   * A doctor from the search: their clinic and department are chosen and
+   * their free slots load, as if picked from the lists below.
+   */
+  const pickFromSearch = ({ facility: clinic, doctor: picked }: DoctorMatch) => {
+    setQuery('');
+    Keyboard.dismiss();
+    setError(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    const shown =
+      clinic.id === facilityId && doctors?.status === 'ready'
+        ? doctors.data.find(d => d.id === picked.id)
+        : undefined;
+    if (shown) {
+      // This clinic is already open: same as tapping the doctor's card.
+      setDepartmentId(departmentIdOf(shown));
+      if (shown.id !== doctorId) {
+        chooseDoctor(shown, clinic.id);
+      }
+      return;
+    }
+    const list =
+      directory?.status === 'ready'
+        ? directory.data.find(c => c.facility.id === clinic.id)?.doctors
+        : undefined;
+    latest.current = { facilityId: clinic.id, doctorId: null };
+    setFacilityId(clinic.id);
+    setDoctorId(null);
+    setDays(null);
+    setDateIndex(null);
+    setSlot(null);
+    showDoctors(list ?? [picked], clinic.id, picked.id);
+  };
+
   // Derived selection
   const doctorList = doctors?.status === 'ready' ? doctors.data : [];
   const departments = departmentsOf(doctorList);
@@ -250,9 +363,15 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     !!(doctor && day && slot && patientId != null && facilityId != null) &&
     !submitting;
 
+  /** "Today 15", "Fri 16"; another month adds it: "Mon 11 Jan". */
   const dateLabel = (d: Date) => {
-    const { weekday, day: dayNumber } = dateParts(d);
-    return `${isSameDay(d, today) ? 'Today' : weekday} ${dayNumber}`;
+    const { weekday, day: dayNumber, month } = dateParts(d);
+    const thisMonth =
+      d.getMonth() === today.getMonth() &&
+      d.getFullYear() === today.getFullYear();
+    return `${isSameDay(d, today) ? 'Today' : weekday} ${dayNumber}${
+      thisMonth ? '' : ` ${month}`
+    }`;
   };
 
   const selectDepartment = (id: number) => {
@@ -272,6 +391,95 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const selectDate = (index: number) => {
     setDateIndex(index);
     setSlot(freeSlots(dayList[index].slots)[0]?.time ?? null);
+    setDateNote(null);
+  };
+
+  /**
+   * A date from the calendar. One of the tiles: selects it. Another date: its
+   * slots load into the last tile. A day without OPD or free slots isn't
+   * selected; a note says why.
+   */
+  const pickDate = async (picked: Date) => {
+    if (!doctor || facilityId == null || days?.status !== 'ready') {
+      return;
+    }
+    const date = new Date(
+      picked.getFullYear(),
+      picked.getMonth(),
+      picked.getDate(),
+    );
+    const noFreeSlots = `No free slots left on ${formatShortDate(
+      date,
+    )}. Please pick another date.`;
+    setDateNote(null);
+    const shown = days.data.findIndex(
+      d => !d.picked && isSameDay(d.date, date),
+    );
+    if (shown >= 0) {
+      if (freeSlots(days.data[shown].slots).length > 0) {
+        selectDate(shown);
+      } else {
+        setDateNote(noFreeSlots);
+      }
+      return;
+    }
+    setPicking(true);
+    try {
+      const slots = await getSlots(doctor.id, facilityId, toIsoDate(date));
+      if (latest.current.doctorId !== doctor.id) {
+        return; // another doctor was picked meanwhile
+      }
+      if (!slots.hasOpd) {
+        setDateNote(
+          `${doctor.fullName} has no OPD on ${formatShortDate(date)}.${
+            doctor.opdDaysLabel ? ` OPD days: ${doctor.opdDaysLabel}.` : ''
+          }`,
+        );
+        return;
+      }
+      if (freeSlots(slots).length === 0) {
+        setDateNote(noFreeSlots);
+        return;
+      }
+      const data = [
+        ...days.data.filter(d => !d.picked),
+        { date, slots, picked: true },
+      ];
+      setDays({ status: 'ready', data });
+      setDateIndex(data.length - 1);
+      setSlot(freeSlots(slots)[0].time);
+      setError(null);
+    } catch (e) {
+      if (latest.current.doctorId === doctor.id) {
+        setDateNote(userMessage(e, 'Could not load free slots.'));
+      }
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  /** The phone's calendar, from today up to BOOK_AHEAD_DAYS ahead. */
+  const openCalendar = () => {
+    const start = dayList.find(d => d.picked)?.date ?? day?.date ?? today;
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: start,
+        mode: 'date',
+        display: 'calendar',
+        minimumDate: today,
+        maximumDate: lastBookableDate(today),
+        title: 'Pick a date',
+        positiveButton: { label: 'Done', textColor: colors.primary },
+        negativeButton: { label: 'Cancel', textColor: colors.muted },
+        onChange: (event, date) => {
+          if (event.type === 'set' && date) {
+            pickDate(date);
+          }
+        },
+      });
+    } else {
+      setCalendarDraft(start);
+    }
   };
   const toggleTag = (tag: string) => {
     setTags(t => (t.includes(tag) ? t.filter(x => x !== tag) : [...t, tag]));
@@ -328,6 +536,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     const did = doctorId;
     const pickedDate = day?.slots.date ?? null;
     const pickedSlot = slot;
+    const fromCalendar = dayList.find(d => d.picked)?.date ?? null;
     try {
       const [me, clinics] = await Promise.all([
         getMyProfile(),
@@ -341,6 +550,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         status: 'ready',
         data: { profiles: me.profiles, facilities: clinics },
       });
+      setDirectory(null); // a search under way reloads with fresh doctors
       setPatientId(id =>
         me.profiles.some(p => p.id === id) ? id : selfProfile(me)?.id ?? null,
       );
@@ -370,7 +580,13 @@ export default function BookAppointmentScreen({ navigation }: Props) {
       setDoctors({ status: 'ready', data: list });
       setDepartmentId(departmentIdOf(same));
 
-      const dates = nextOpdDates(same.schedule, today);
+      const next = nextOpdDates(same.schedule, today);
+      // A date picked from the calendar stays in the last tile.
+      const extra =
+        fromCalendar && !next.some(d => isSameDay(d, fromCalendar))
+          ? fromCalendar
+          : null;
+      const dates = extra ? [...next, extra] : next;
       const fresh = await Promise.all(
         dates.map(d => getSlots(same.id, fid, toIsoDate(d))),
       );
@@ -379,7 +595,11 @@ export default function BookAppointmentScreen({ navigation }: Props) {
       }
       setDays({
         status: 'ready',
-        data: dates.map((date, i) => ({ date, slots: fresh[i] })),
+        data: dates.map((date, i) => ({
+          date,
+          slots: fresh[i],
+          picked: extra != null && i === next.length,
+        })),
       });
       const index = keepDayIndex(fresh, pickedDate);
       setDateIndex(index);
@@ -460,21 +680,32 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     <View style={styles.screen}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <Pressable
-          testID="back"
-          onPress={() => navigation.goBack()}
-          hitSlop={12}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ArrowLeft size={22} color={colors.text} />
-        </Pressable>
-        <View style={styles.flex}>
-          <Text style={styles.title}>Book appointment</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {facility ? `${facility.name} · OPD visit` : 'OPD visit'}
-          </Text>
+        <View style={styles.headerRow}>
+          <Pressable
+            testID="back"
+            onPress={() => navigation.goBack()}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <ArrowLeft size={22} color={colors.text} />
+          </Pressable>
+          <View style={styles.flex}>
+            <Text style={styles.title}>Book appointment</Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {facility ? `${facility.name} · OPD visit` : 'OPD visit'}
+            </Text>
+          </View>
         </View>
+        {/* Search: any doctor, at any clinic */}
+        {canBook ? (
+          <SearchBox
+            testID="booking-search"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search doctor or clinic name"
+          />
+        ) : null}
       </View>
 
       <KeyboardAvoidingView
@@ -483,6 +714,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         behavior="padding"
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           refreshControl={
@@ -513,6 +745,14 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                 ? 'Your account has no patient profile yet. Please add your details before booking.'
                 : 'No clinics are taking bookings right now.'}
             </Text>
+          ) : searching ? (
+            <SearchResults
+              query={query}
+              directory={directory}
+              selected={{ facilityId, doctorId }}
+              onPick={pickFromSearch}
+              onRetry={() => allClinics && loadDirectory(allClinics)}
+            />
           ) : (
             <>
               {/* Who for / which clinic: only when there is a choice */}
@@ -608,6 +848,9 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                       ) : (
                         <View style={styles.dateRow}>
                           {dayList.map((d, i) => {
+                            if (d.picked) {
+                              return null; // shown in the calendar tile
+                            }
                             const selected = i === dateIndex;
                             const closed = freeSlots(d.slots).length === 0;
                             const { weekday, day: dayNumber } = dateParts(
@@ -657,8 +900,19 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                               </Pressable>
                             );
                           })}
+                          <CalendarTile
+                            entry={dayList.find(d => d.picked) ?? null}
+                            selected={day?.picked === true}
+                            busy={picking}
+                            onPress={openCalendar}
+                          />
                         </View>
                       )}
+                      {dateNote ? (
+                        <Text testID="date-note" style={styles.dateNote}>
+                          {dateNote}
+                        </Text>
+                      ) : null}
 
                       {/* Time slot */}
                       {day ? (
@@ -764,8 +1018,8 @@ export default function BookAppointmentScreen({ navigation }: Props) {
           )}
         </ScrollView>
 
-        {/* Summary + confirm */}
-        {canBook ? (
+        {/* Summary + confirm (out of the way while searching) */}
+        {canBook && !searching ? (
           <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
             <View style={styles.rowBetween}>
               <Text
@@ -829,7 +1083,85 @@ export default function BookAppointmentScreen({ navigation }: Props) {
         onClose={() => setClinicPickerOpen(false)}
         testIDPrefix="facility"
       />
+
+      {/* iOS: the calendar in a sheet (Android opens its own dialog). */}
+      {Platform.OS !== 'android' ? (
+        <DatePickerSheet
+          visible={calendarDraft != null}
+          value={calendarDraft ?? today}
+          onChange={setCalendarDraft}
+          onDone={() => {
+            setCalendarDraft(null);
+            if (calendarDraft) {
+              pickDate(calendarDraft);
+            }
+          }}
+          onCancel={() => setCalendarDraft(null)}
+          title="Pick a date"
+          display="inline"
+          minimumDate={today}
+          maximumDate={lastBookableDate(today)}
+          testID="date-calendar"
+        />
+      ) : null}
     </View>
+  );
+}
+
+/**
+ * The last date tile: opens the calendar for any other date (up to
+ * BOOK_AHEAD_DAYS ahead), then shows the date picked there.
+ */
+function CalendarTile({
+  entry,
+  selected,
+  busy,
+  onPress,
+}: {
+  entry: DayEntry | null;
+  selected: boolean;
+  busy: boolean;
+  onPress: () => void;
+}) {
+  const parts = entry ? dateParts(entry.date) : null;
+  return (
+    <Pressable
+      testID="date-pick"
+      onPress={onPress}
+      disabled={busy}
+      style={[styles.dateTile, selected && styles.dateTileSelected]}
+      accessibilityRole="button"
+      accessibilityLabel={
+        entry
+          ? `${formatShortDate(entry.date)}, from the calendar. Pick another date`
+          : 'Pick another date'
+      }
+      accessibilityState={{ selected, busy }}
+    >
+      <Text style={[styles.dateTop, selected && styles.onBlue]}>
+        {parts ? parts.weekday : 'More'}
+      </Text>
+      {busy ? (
+        <View style={styles.dateMiddle}>
+          <ActivityIndicator
+            testID="date-pick-loading"
+            size="small"
+            color={colors.primary}
+          />
+        </View>
+      ) : parts ? (
+        <Text style={[styles.dateDay, selected && styles.onBlue]}>
+          {parts.day}
+        </Text>
+      ) : (
+        <View style={styles.dateMiddle}>
+          <CalendarDays size={22} color={colors.primary} />
+        </View>
+      )}
+      <Text style={[styles.dateLeft, selected && styles.onBlue]}>
+        {parts ? parts.month : 'dates'}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -924,16 +1256,90 @@ function ChipSection({
   );
 }
 
+/**
+ * What the search found: doctors by name, then the doctors of clinics by
+ * that name. Tapping one picks that doctor at that clinic.
+ */
+function SearchResults({
+  query,
+  directory,
+  selected,
+  onPick,
+  onRetry,
+}: {
+  query: string;
+  directory: Load<ClinicDoctors[]> | null;
+  /** The doctor chosen below, marked in the results. */
+  selected: { facilityId: number | null; doctorId: number | null };
+  onPick: (match: DoctorMatch) => void;
+  onRetry: () => void;
+}) {
+  if (directory == null || directory.status === 'loading') {
+    return <Busy testID="search-loading" />;
+  }
+  if (directory.status === 'error') {
+    return (
+      <Problem
+        testID="search-error"
+        message={directory.message}
+        onRetry={onRetry}
+      />
+    );
+  }
+  const matches = searchDoctors(directory.data, query);
+  if (matches.length === 0) {
+    return (
+      <View testID="search-empty" style={styles.searchEmpty}>
+        <SearchX size={32} color={colors.placeholder} />
+        <Text style={styles.searchEmptyTitle}>
+          {`No doctor or clinic matches “${query.trim()}”`}
+        </Text>
+        <Text style={styles.searchEmptyText}>
+          Check the spelling, or try part of the name.
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View testID="search-results">
+      <Text style={styles.sectionLabel} testID="search-count">
+        {`${matches.length} ${
+          matches.length === 1 ? 'doctor' : 'doctors'
+        } found`}
+      </Text>
+      {matches.map((m, i) => (
+        <DoctorCard
+          key={`${m.facility.id}-${m.doctor.id}`}
+          testID={`result-${m.facility.id}-${m.doctor.id}`}
+          doctor={m.doctor}
+          clinic={m.facility}
+          palette={avatarPalette[i % avatarPalette.length]}
+          selected={
+            m.facility.id === selected.facilityId &&
+            m.doctor.id === selected.doctorId
+          }
+          onPress={() => onPick(m)}
+        />
+      ))}
+    </View>
+  );
+}
+
 function DoctorCard({
   doctor: d,
+  clinic,
   palette,
   selected,
   onPress,
+  testID,
 }: {
   doctor: PortalDoctor;
+  /** A search result: shows the clinic, and an arrow to open it. */
+  clinic?: Facility;
   palette: { bg: string; fg: string };
   selected: boolean;
   onPress: () => void;
+  testID?: string;
 }) {
   const details = [d.qualification, d.specialization || d.departmentName]
     .filter(Boolean)
@@ -941,11 +1347,15 @@ function DoctorCard({
   const status = d.availability.status;
   return (
     <Pressable
-      testID={`doctor-${d.id}`}
+      testID={testID ?? `doctor-${d.id}`}
       onPress={onPress}
-      style={[styles.doctorCard, selected && styles.doctorCardSelected]}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected }}
+      style={({ pressed }) => [
+        styles.doctorCard,
+        selected && styles.doctorCardSelected,
+        pressed && clinic && styles.pressed,
+      ]}
+      accessibilityRole={clinic ? 'button' : 'radio'}
+      accessibilityState={clinic ? { selected } : { checked: selected }}
     >
       <Avatar
         name={d.fullName}
@@ -970,10 +1380,22 @@ function DoctorCard({
         >
           {[d.opdDaysLabel, d.availability.label].filter(Boolean).join(' · ')}
         </Text>
+        {clinic ? (
+          <View style={styles.clinicLine}>
+            <Building2 size={13} color={colors.primary} />
+            <Text style={styles.clinicText} numberOfLines={1}>
+              {[clinic.name, clinic.city].filter(Boolean).join(', ')}
+            </Text>
+          </View>
+        ) : null}
       </View>
-      <View style={[styles.radio, selected && styles.radioOn]}>
-        {selected ? <View style={styles.radioDot} /> : null}
-      </View>
+      {clinic ? (
+        <ChevronRight size={20} color={colors.placeholder} />
+      ) : (
+        <View style={[styles.radio, selected && styles.radioOn]}>
+          {selected ? <View style={styles.radioDot} /> : null}
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -1147,17 +1569,38 @@ const styles = StyleSheet.create({
 
   // Header
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
+    gap: 12,
     paddingHorizontal: 16,
     paddingBottom: 12,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   title: { fontSize: 20, fontWeight: '700', color: colors.navy },
   subtitle: { marginTop: 1, fontSize: 13, color: colors.muted },
+
+  // Search results
+  clinicLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
+  clinicText: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  searchEmpty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
+  searchEmptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text,
+    textAlign: 'center',
+  },
+  searchEmptyText: { fontSize: 14, color: colors.muted, textAlign: 'center' },
 
   content: { padding: 16, paddingBottom: 24 },
   sectionLabel: {
@@ -1281,6 +1724,9 @@ const styles = StyleSheet.create({
   dateTop: { fontSize: 12, color: colors.muted },
   dateDay: { fontSize: 20, fontWeight: '800', color: colors.text },
   dateLeft: { fontSize: 11, color: colors.muted },
+  /** The calendar tile's icon / spinner: as tall as a day number. */
+  dateMiddle: { height: 27, justifyContent: 'center' },
+  dateNote: { marginTop: 8, fontSize: 13, color: colors.warningText },
 
   // Slots
   slotPicker: { gap: 12 },

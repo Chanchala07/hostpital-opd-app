@@ -116,7 +116,7 @@ test('shows what is missing and sends nothing', async () => {
   expect(textIn('error-mobile')).toBe('Enter your mobile number.');
   expect(textIn('error-dob')).toBe('Enter date of birth.');
   expect(textIn('error-gender')).toBe('Choose a gender.');
-  expect(textIn('error-password')).toBe('Use at least 8 characters.');
+  expect(textIn('error-password')).toBe('Use at least 5 characters.');
   expect(textIn('error-agreed')).toBe(
     'Please accept the Terms and Privacy Policy.',
   );
@@ -330,6 +330,15 @@ test('the strength meter appears while typing a password', async () => {
   );
   await type('password-input', 'Abcdef1!');
   expect(textIn('password-strength')).toBe('Strong');
+});
+
+test('the password is 5 to 16 characters', async () => {
+  const { byId, type, press, textIn } = await renderScreen();
+  expect(byId('password-input').props.placeholder).toBe('5 to 16 characters');
+  expect(byId('password-input').props.maxLength).toBe(16);
+  await type('password-input', 'abcd');
+  await press('create-account');
+  expect(textIn('error-password')).toBe('Use at least 5 characters.');
 });
 
 test('the eye shows and hides the password', async () => {

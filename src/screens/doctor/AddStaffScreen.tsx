@@ -13,7 +13,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Check } from 'lucide-react-native';
+import { ArrowLeft, Check, Eye, EyeOff } from 'lucide-react-native';
 import { ApiError } from '../../api/client';
 import {
   createStaff,
@@ -35,6 +35,8 @@ import { colors } from '../../theme/colors';
 import { formatSlotTime } from '../../utils/format';
 import {
   CONFLICT_FIELDS,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
   SLOT_MINUTES,
   TIME_OPTIONS,
   WEEKDAYS,
@@ -61,7 +63,7 @@ type SectionKey = 'person' | 'professional' | 'clinic' | 'schedule';
 
 /** Which card a field is in, for scrolling to the first error. */
 function sectionOf(key: string): SectionKey {
-  if (['fullName', 'phone', 'email'].includes(key)) {
+  if (['fullName', 'phone', 'email', 'password'].includes(key)) {
     return 'person';
   }
   if (['specialization', 'qualification', 'registrationNo'].includes(key)) {
@@ -91,6 +93,7 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const sectionY = useRef<Partial<Record<SectionKey, number>>>({});
 
@@ -394,9 +397,47 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
                 invalid={!!errors.email}
               />
             </Field>
+            <Field
+              label="Password"
+              required
+              error={errors.password}
+              id="password"
+            >
+              <View>
+                <Input
+                  testID="staff-password"
+                  value={form.password}
+                  onChangeText={t => set('password', t.slice(0, PASSWORD_MAX))}
+                  placeholder={`${PASSWORD_MIN} to ${PASSWORD_MAX} characters`}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  maxLength={PASSWORD_MAX}
+                  invalid={!!errors.password}
+                  style={styles.passwordInput}
+                />
+                <Pressable
+                  testID="toggle-staff-password"
+                  onPress={() => setShowPassword(v => !v)}
+                  hitSlop={10}
+                  style={styles.eye}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showPassword ? 'Hide password' : 'Show password'
+                  }
+                >
+                  {showPassword ? (
+                    <EyeOff size={20} color={colors.muted} />
+                  ) : (
+                    <Eye size={20} color={colors.muted} />
+                  )}
+                </Pressable>
+              </View>
+            </Field>
             <Text style={formStyles.hint}>
-              They get a link by SMS (and email, if you add one) to set a
-              password, then sign in with their mobile number.
+              They sign in with their mobile number and this password. Share it
+              with them.
             </Text>
           </Card>
 
@@ -481,53 +522,19 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
                     invalid={!!errors.opdRoom}
                   />
                 </Field>
-                <View style={formStyles.row}>
-                  <Field
-                    label="Token prefix"
-                    required
-                    error={errors.tokenPrefix}
-                    id="tokenPrefix"
-                    style={formStyles.flex}
-                  >
-                    <Input
-                      testID="token-prefix"
-                      value={form.tokenPrefix}
-                      onChangeText={t =>
-                        set(
-                          'tokenPrefix',
-                          t
-                            .toUpperCase()
-                            .replace(/[^A-Z]/g, '')
-                            .slice(0, 3),
-                        )
-                      }
-                      placeholder="e.g. C"
-                      autoCapitalize="characters"
-                      autoCorrect={false}
-                      maxLength={3}
-                      invalid={!!errors.tokenPrefix}
-                    />
-                  </Field>
-                  <Field
-                    label="Fee (₹)"
-                    required
-                    error={errors.fee}
-                    id="fee"
-                    style={formStyles.flex}
-                  >
-                    <Input
-                      testID="fee"
-                      value={form.fee}
-                      onChangeText={t =>
-                        set('fee', t.replace(/\D/g, '').slice(0, 6))
-                      }
-                      placeholder="e.g. 500"
-                      keyboardType="number-pad"
-                      maxLength={6}
-                      invalid={!!errors.fee}
-                    />
-                  </Field>
-                </View>
+                <Field label="Fee (₹)" required error={errors.fee} id="fee">
+                  <Input
+                    testID="fee"
+                    value={form.fee}
+                    onChangeText={t =>
+                      set('fee', t.replace(/\D/g, '').slice(0, 6))
+                    }
+                    placeholder="e.g. 500"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    invalid={!!errors.fee}
+                  />
+                </Field>
               </Card>
 
               <Card
@@ -855,6 +862,14 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, paddingBottom: 24 },
   prefix: { paddingHorizontal: 12 },
   prefixText: { fontSize: 15, color: colors.text },
+  passwordInput: { paddingRight: 46 },
+  eye: {
+    position: 'absolute',
+    right: 14,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
   error: { fontSize: 12, color: colors.error },
 
   // Schedule

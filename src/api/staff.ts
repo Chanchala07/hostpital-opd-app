@@ -15,8 +15,6 @@ export type StaffFormOptions = {
     opdRoom: string | null;
   }[];
   suggestedEmployeeId: string;
-  /** Next free token letter(s) in the facility, e.g. "C". */
-  suggestedTokenPrefix: string;
   defaultSchedule: {
     startTime: string;
     endTime: string;
@@ -35,8 +33,16 @@ export type OpdSession = {
   slotMinutes: number;
 };
 
-/** Email is optional: without it the invite goes by SMS. Everyone signs in with their mobile number. */
-type Person = { fullName: string; phone: string; email?: string };
+/**
+ * Everyone signs in with their mobile number. With `password` (5–16 characters) the account is active at once and
+ * nothing is sent; without it they get a set-password link (by SMS, and email if given).
+ */
+type Person = {
+  fullName: string;
+  phone: string;
+  email?: string;
+  password?: string;
+};
 
 export type NewStaff =
   | (Person & {
@@ -47,7 +53,6 @@ export type NewStaff =
         registrationNo: string;
         departmentId: number;
         opdRoom: string;
-        tokenPrefix: string;
         consultationFee: number;
         schedule: OpdSession[];
       };
@@ -66,16 +71,17 @@ export type CreatedStaff = {
     employeeId?: string;
     email?: string | null;
   };
+  /** null when a default password was given (no link is sent). */
   invite: {
     channels: ('sms' | 'email')[];
     expiresAt: string;
     devLink?: string;
-  };
+  } | null;
 };
 
 export const getStaffFormOptions = () =>
   apiRequest<StaffFormOptions>('/staff/form-options');
 
-/** Creates the account (status "invited") and sends a set-password link. */
+/** Creates the account: active with the given password, or "invited" with a set-password link. */
 export const createStaff = (input: NewStaff) =>
   apiRequest<CreatedStaff>('/staff', { method: 'POST', body: input });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -11,7 +11,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Volume1 } from 'lucide-react-native';
+import { CalendarPlus, Volume1 } from 'lucide-react-native';
 import { useAuth } from '../../auth/AuthContext';
 import Avatar from '../../components/Avatar';
 import { ErrorView, LoadingView } from '../../components/LoadStates';
@@ -50,6 +50,22 @@ export default function AssistantDashboardScreen({ navigation }: Props) {
     useAssistantDesk();
   const [selectedId, setSelectedId] = useState<number | undefined>();
   const [latePatient, setLatePatient] = useState<DeskPatient | null>(null);
+
+  // Back on the desk (e.g. after booking a patient): show the latest queues.
+  const ready = load.status === 'ready';
+  const readyRef = useRef(ready);
+  useEffect(() => {
+    readyRef.current = ready;
+  }, [ready]);
+  useEffect(
+    () =>
+      navigation.addListener('focus', () => {
+        if (readyRef.current) {
+          refresh();
+        }
+      }),
+    [navigation, refresh],
+  );
 
   const now = new Date();
   const name = user?.name ?? 'Assistant';
@@ -118,6 +134,19 @@ export default function AssistantDashboardScreen({ navigation }: Props) {
             fg={colors.successText}
           />
         </View>
+
+        <Pressable
+          testID="open-desk-booking"
+          onPress={() => navigation.navigate('DeskBooking')}
+          style={({ pressed }) => [
+            styles.bookButton,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+        >
+          <CalendarPlus size={18} color={colors.white} />
+          <Text style={styles.bookButtonText}>Book appointment</Text>
+        </Pressable>
       </View>
 
       {load.status === 'loading' ? (
@@ -557,6 +586,16 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   greeting: { fontSize: 18, fontWeight: '700', color: colors.navy },
   statsRow: { flexDirection: 'row', gap: 8 },
+  bookButton: {
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  bookButtonText: { fontSize: 15, fontWeight: '700', color: colors.white },
   statTile: {
     flex: 1,
     borderRadius: 12,

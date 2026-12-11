@@ -45,7 +45,6 @@ const OPTIONS: staffApi.StaffFormOptions = {
     },
   ],
   suggestedEmployeeId: 'EMP-1108',
-  suggestedTokenPrefix: 'C',
   defaultSchedule: {
     startTime: '09:00',
     endTime: '13:00',
@@ -56,7 +55,7 @@ const OPTIONS: staffApi.StaffFormOptions = {
 
 const CREATED = {
   staff: { id: 9, fullName: 'Dr. Meera Shah', role: 'doctor' },
-  invite: { channels: ['sms', 'email'], expiresAt: '2026-11-20T10:00:00Z' },
+  invite: null, // a default password was given: nothing is sent
 };
 
 beforeEach(() => {
@@ -133,6 +132,7 @@ async function fillPerson(s: Screen, name: string) {
   await s.type('staff-name', name);
   await s.type('staff-phone', '98123 45678');
   await s.type('staff-email', 'Meera.Shah@Sunrise.example');
+  await s.type('staff-password', 'Meera@26');
 }
 
 test('loads the facility options; doctor form with the default timetable', async () => {
@@ -140,9 +140,8 @@ test('loads the facility options; doctor form with the default timetable', async
   expect(s.allText()).toMatch(
     /Add staff member\nSunrise Clinic\nDoctor\nAssistant/,
   );
-  expect(s.byId('token-prefix').props.value).toBe('C');
   expect(s.allText()).toMatch(
-    /Clinic details[\s\S]*Department[\s\S]*OPD room[\s\S]*Token prefix[\s\S]*Fee \(₹\)/,
+    /Clinic details[\s\S]*Department[\s\S]*OPD room[\s\S]*Fee \(₹\)/,
   );
   // Sun closed, Mon–Fri open 9 AM – 1 PM, 15 min slots, Sat closed.
   expect(s.byId('day-open-0').props.value).toBe(false);
@@ -156,19 +155,18 @@ test('loads the facility options; doctor form with the default timetable', async
 
 test('checks every doctor field before saving', async () => {
   const s = await renderScreen();
-  await s.type('token-prefix', '');
   await s.press('submit-staff');
   expect(createStaff).not.toHaveBeenCalled();
   expect(s.errorOf('email')).toBeUndefined(); // optional
   for (const key of [
     'fullName',
     'phone',
+    'password',
     'specialization',
     'qualification',
     'registrationNo',
     'departmentId',
     'opdRoom',
-    'tokenPrefix',
     'fee',
   ]) {
     expect(s.errorOf(key)).toBeTruthy();
@@ -193,8 +191,6 @@ test('adds a doctor with clinic details and a Mon–Sat schedule', async () => {
   await s.type('registration-no', 'MMC-2015-77120');
   await s.pick('department', 3);
   await s.type('opd-room', 'Room 112');
-  await s.type('token-prefix', 'pd1');
-  expect(s.byId('token-prefix').props.value).toBe('PD');
   await s.type('fee', '₹ 500');
 
   // Mon: 20-minute slots, copied to every open day; then open Saturday mornings.
@@ -209,13 +205,13 @@ test('adds a doctor with clinic details and a Mon–Sat schedule', async () => {
     fullName: 'Dr. Meera Shah',
     phone: '9812345678',
     email: 'meera.shah@sunrise.example',
+    password: 'Meera@26',
     doctor: {
       specialization: 'Paediatrics',
       qualification: 'MBBS, MD (Paediatrics)',
       registrationNo: 'MMC-2015-77120',
       departmentId: 3,
       opdRoom: 'Room 112',
-      tokenPrefix: 'PD',
       consultationFee: 500,
       schedule: [1, 2, 3, 4, 5]
         .map(weekday => ({
@@ -259,6 +255,7 @@ test('adds an assistant with a desk and assigned doctors', async () => {
     fullName: 'Pooja Rane',
     phone: '9812345678',
     email: 'meera.shah@sunrise.example',
+    password: 'Meera@26',
     assistant: { desk: 'Desk 2', doctorIds: [2] },
   });
   expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'assistant');
@@ -269,6 +266,7 @@ test('email is optional: left out when empty, checked when given', async () => {
   await s.press('role-assistant');
   await s.type('staff-name', 'Pooja Rane');
   await s.type('staff-phone', '98123 45678');
+  await s.type('staff-password', 'pooja1');
   await s.pick('desk', 'Desk 1');
   await s.press('assign-doctor-2');
 
@@ -283,8 +281,41 @@ test('email is optional: left out when empty, checked when given', async () => {
     role: 'assistant',
     fullName: 'Pooja Rane',
     phone: '9812345678',
+    password: 'pooja1',
     assistant: { desk: 'Desk 1', doctorIds: [2] },
   });
+});
+
+test('the default password must be 5 to 16 characters and can be shown', async () => {
+  const s = await renderScreen();
+  await s.press('role-assistant');
+  await s.type('staff-name', 'Pooja Rane');
+  await s.type('staff-phone', '98123 45678');
+  await s.pick('desk', 'Desk 1');
+  await s.press('assign-doctor-2');
+
+  await s.press('submit-staff');
+  expect(s.errorOf('password')).toBe('Set a password for them.');
+  await s.type('staff-password', '1234');
+  await s.press('submit-staff');
+  expect(s.errorOf('password')).toBe('Password must be 5 to 16 characters.');
+  expect(createStaff).not.toHaveBeenCalled();
+
+  // Hidden while typing; the eye shows it.
+  expect(s.byId('staff-password').props.secureTextEntry).toBe(true);
+  await s.press('toggle-staff-password');
+  expect(s.byId('staff-password').props.secureTextEntry).toBe(false);
+  expect(s.byId('staff-password').props.maxLength).toBe(16);
+  // Pasting more than 16 characters keeps the first 16.
+  await s.type('staff-password', '12345678901234567890');
+  expect(s.byId('staff-password').props.value).toBe('1234567890123456');
+
+  await s.type('staff-password', '12345');
+  expect(s.errorOf('password')).toBeUndefined();
+  await s.press('submit-staff');
+  expect(createStaff).toHaveBeenCalledWith(
+    expect.objectContaining({ phone: '9812345678', password: '12345' }),
+  );
 });
 
 test('a taken email is shown on the email field', async () => {
@@ -311,7 +342,6 @@ test('if the options fail to load, it offers to try again', async () => {
   const s = await renderScreen();
   expect(s.allText()).toContain("Can't reach the server.");
   await s.press('retry');
-  expect(s.byId('token-prefix').props.value).toBe('C');
   await s.press('back');
   expect(s.onClose).toHaveBeenCalled();
 });

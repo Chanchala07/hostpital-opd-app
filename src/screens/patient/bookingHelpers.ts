@@ -2,6 +2,7 @@
 
 import type {
   DaySlots,
+  Facility,
   PortalDoctor,
   SlotDto,
   VisitType,
@@ -20,6 +21,17 @@ export const PROBLEM_SUGGESTIONS = [
 /** How many OPD days to offer, and how far ahead to look for them. */
 export const DAYS_SHOWN = 5;
 const LOOK_AHEAD_DAYS = 21;
+
+/** How far ahead another date can be picked from the calendar. */
+export const BOOK_AHEAD_DAYS = 90;
+
+/** The last date the calendar offers: today + BOOK_AHEAD_DAYS. */
+export const lastBookableDate = (today: Date) =>
+  new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + BOOK_AHEAD_DAYS,
+  );
 
 /** Local date → "YYYY-MM-DD" (the API's date format). */
 export function toIsoDate(date: Date): string {
@@ -148,3 +160,55 @@ export function buildReason(tags: string[], text: string): string {
 
 export const visitTypeFor = (tags: string[]): VisitType =>
   tags.includes('Follow-up') ? 'follow_up' : 'new';
+
+/** A clinic and its doctors (the search looks through every clinic). */
+export type ClinicDoctors = { facility: Facility; doctors: PortalDoctor[] };
+
+/** One search result: a doctor at one clinic. */
+export type DoctorMatch = { facility: Facility; doctor: PortalDoctor };
+
+/** "Dr. Sarah-Jane" → "dr sarah jane": lower case, letters and digits only. */
+const searchable = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/**
+ * Doctors for a search by doctor name or clinic name (the doctor's specialty
+ * and department count too). Every word typed has to match; "Dr" is ignored,
+ * since not every name has it. Name matches come first, then the doctors of
+ * a matching clinic, each group in clinic order.
+ */
+export function searchDoctors(
+  directory: ClinicDoctors[],
+  query: string,
+): DoctorMatch[] {
+  const typed = searchable(query).split(' ').filter(Boolean);
+  if (typed.length === 0) {
+    return [];
+  }
+  const words = typed.filter(w => w !== 'dr');
+  const byName: DoctorMatch[] = [];
+  const others: DoctorMatch[] = [];
+  directory.forEach(({ facility, doctors }) => {
+    const clinic = searchable(`${facility.name} ${facility.city ?? ''}`);
+    doctors.forEach(doctor => {
+      const name = searchable(doctor.fullName);
+      const all = searchable(
+        [
+          name,
+          doctor.specialization,
+          doctor.departmentName,
+          clinic,
+        ].join(' '),
+      );
+      if (words.every(w => name.includes(w))) {
+        byName.push({ facility, doctor });
+      } else if (words.every(w => all.includes(w))) {
+        others.push({ facility, doctor });
+      }
+    });
+  });
+  return [...byName, ...others];
+}

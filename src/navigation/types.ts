@@ -17,6 +17,8 @@ export type RootStackParamList = {
   MyAppointments: { tab?: 'upcoming' | 'past' } | undefined;
   /** Patient only: one prescription (the Prescriptions tab lists them all). */
   Prescription: { prescriptionId: number };
+  /** Assistant only: book a patient into a doctor's free slot (mobile + name). */
+  DeskBooking: undefined;
   /** Doctor + assistant: register a new patient (covers the tab bar). */
   AddPatient: undefined;
   /** Doctor only: add a doctor or an assistant to the facility. */

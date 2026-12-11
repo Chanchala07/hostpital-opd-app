@@ -38,13 +38,13 @@ export type PatientProfile = {
   id: number;
   patientCode: string;
   fullName: string;
-  age: number;
-  gender: 'female' | 'male' | 'other';
+  age: number | null;
+  gender: 'female' | 'male' | 'other' | null;
   /** "34 M" */
   ageGender: string;
   phone: string | null;
   /** "YYYY-MM-DD" */
-  dateOfBirth: string;
+  dateOfBirth: string | null;
   bloodGroup: string | null;
   allergies: string[];
   conditions: string[];

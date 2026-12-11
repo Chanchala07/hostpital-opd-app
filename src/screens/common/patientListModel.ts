@@ -15,7 +15,7 @@ export type TodayPatient = {
   name: string;
   /** "34 M" */
   ageGender: string;
-  /** "A-12"; "—" before a token is issued. */
+  /** "P-12"; "—" before a token is issued. */
   token: string;
   /** Slot or arrival time, e.g. "10:15 AM"; '' if neither. */
   time: string;

@@ -18,6 +18,7 @@ import CreateAccountScreen from '../screens/auth/CreateAccountScreen';
 import LoginScreen from '../screens/auth/LoginScreen';
 import AddPatientScreen from '../screens/common/AddPatientScreen';
 import AddStaffScreen from '../screens/doctor/AddStaffScreen';
+import DeskBookingScreen from '../screens/assistant/DeskBookingScreen';
 import PatientRecordScreen from '../screens/doctor/PatientRecordScreen';
 import PrescribeScreen from '../screens/doctor/PrescribeScreen';
 import VisitDoneScreen from '../screens/doctor/VisitDoneScreen';
@@ -80,10 +81,11 @@ function openNotification(user: User | null, n: OpenableNotification) {
 function LoginRoute({
   navigation,
 }: NativeStackScreenProps<RootStackParamList, 'Login'>) {
-  const { signIn } = useAuth();
+  const { signIn, setFirstPassword } = useAuth();
   return (
     <LoginScreen
       onSignIn={signIn}
+      onSetFirstPassword={setFirstPassword}
       onForgotPassword={() => comingSoon('Forgot password')}
       onSignInWithOtp={() => comingSoon('Sign in with OTP')}
       onCreateAccount={() => navigation.navigate('CreateAccount')}
@@ -144,6 +146,13 @@ function AddPatientRoute({
   );
 }
 
+/** Assistant: books stay on this screen; back returns to the desk (which refreshes). */
+const DeskBookingRoute = ({
+  navigation,
+}: NativeStackScreenProps<RootStackParamList, 'DeskBooking'>) => (
+  <DeskBookingScreen onClose={() => navigation.goBack()} />
+);
+
 function AddStaffRoute({
   navigation,
 }: NativeStackScreenProps<RootStackParamList, 'AddStaff'>) {
@@ -152,12 +161,15 @@ function AddStaffRoute({
       onClose={() => navigation.goBack()}
       onSaved={({ staff, invite }, role) => {
         navigation.goBack();
-        const via = invite.channels
+        // With a default password nothing is sent: the account works at once.
+        const via = invite?.channels
           .map(c => (c === 'sms' ? 'SMS' : 'email'))
           .join(' and ');
         Alert.alert(
           role === 'doctor' ? 'Doctor added' : 'Assistant added',
-          `${staff.fullName} will get a link by ${via} to set a password, then sign in with their mobile number.`,
+          via
+            ? `${staff.fullName} will get a link by ${via} to set a password, then sign in with their mobile number.`
+            : `${staff.fullName} can sign in now with their mobile number and the password you set.`,
         );
       }}
     />
@@ -204,6 +216,10 @@ export default function RootNavigator() {
                 <>
                   <Stack.Screen name="AssistantApp" component={AssistantTabs} />
                   <Stack.Screen name="AddPatient" component={AddPatientRoute} />
+                  <Stack.Screen
+                    name="DeskBooking"
+                    component={DeskBookingRoute}
+                  />
                 </>
               ) : (
                 <>

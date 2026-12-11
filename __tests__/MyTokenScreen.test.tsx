@@ -251,6 +251,16 @@ test('moved for being late: says so, with the new estimated time', async () => {
   expect(s.textIn('token-banner')).toContain('Your time has moved');
   expect(s.textIn('token-banner')).toContain('moved to 11:00 AM');
   expect(s.textIn('stat-eta')).toBe('11:05 AM');
+  expect(s.textIn('booked-time')).toBe(
+    'Booked for 10:30 AM · moved to 11:00 AM',
+  );
+});
+
+test('shows the time I booked as well as the estimated time', async () => {
+  api.getMyAppointment.mockResolvedValue(myDetail(13));
+  const s = await renderToken();
+  expect(s.textIn('booked-time')).toBe('Booked for 10:30 AM');
+  expect(s.textIn('stat-eta')).toBe('10:50 AM');
 });
 
 test('cancel asks first, then shows the cancelled appointment', async () => {

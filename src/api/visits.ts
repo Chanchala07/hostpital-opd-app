@@ -32,7 +32,7 @@ export type ConsultationVisit = {
   status: 'in_progress' | 'completed';
   complaint: string | null;
   diagnosis: string | null;
-  /** "A-11" */
+  /** "P-11" */
   token: string | null;
   patient: {
     id: number;

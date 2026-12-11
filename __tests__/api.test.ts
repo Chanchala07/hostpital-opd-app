@@ -2,8 +2,18 @@
  * @format
  */
 
-import { login, logout, registerPatient } from '../src/api/auth';
+import {
+  login,
+  logout,
+  registerPatient,
+  setFirstPassword,
+} from '../src/api/auth';
 import { registerDevice, removeDevice } from '../src/api/devices';
+import {
+  getDoctorSlots,
+  patientsOnNumber,
+  quickBook,
+} from '../src/api/deskBooking';
 import { getVisit, savePrescription } from '../src/api/visits';
 import {
   getMyPrescription,
@@ -395,5 +405,116 @@ describe('prescription', () => {
 
     await getMyPrescription(31);
     expect(calls[1].url).toBe(`${BASE}/me/prescriptions/31`);
+  });
+});
+
+describe('setFirstPassword (registered by the clinic, no password yet)', () => {
+  test('sets the password and signs the patient in', async () => {
+    replies.push({
+      status: 200,
+      body: {
+        status: 200,
+        success: true,
+        message: "Password set. You're signed in.",
+        data: {
+          ...TOKENS,
+          user: {
+            id: 41,
+            role: 'patient',
+            fullName: 'Kavya Rao',
+            phone: '+919555577701',
+            email: null,
+          },
+          profiles: [],
+        },
+      },
+    });
+    const user = await setFirstPassword('9555577701', 'kavya1');
+    expect(calls[0].url).toBe(`${BASE}/auth/patient/first-password`);
+    expect(headersOf(0).Authorization).toBeUndefined();
+    expect(bodyOf(0)).toEqual({
+      phone: '9555577701',
+      password: 'kavya1',
+      confirmPassword: 'kavya1',
+      deviceName: expect.stringContaining('OPD app'),
+    });
+    expect(getSession()).toEqual({
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+    });
+    expect(user).toMatchObject({
+      id: '41',
+      role: 'patient',
+      mobile: '9555577701',
+    });
+  });
+
+  test('login passes PASSWORD_NOT_SET on, so the screen can ask for a password', async () => {
+    replies.push(
+      fail(
+        403,
+        'PASSWORD_NOT_SET',
+        'You need to set a password first. Set one now to sign in.',
+      ),
+    );
+    const error = await login('9555577701', 'anything').catch(e => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.code).toBe('PASSWORD_NOT_SET');
+    expect(calls).toHaveLength(1); // not retried as a patient sign-in
+  });
+});
+
+describe('desk booking (assistant: mobile number + name)', () => {
+  beforeEach(() => setSession({ accessToken: 'a', refreshToken: 'r' }));
+
+  test('slots of a doctor at one clinic', async () => {
+    replies.push(
+      ok({ date: '2026-11-18', hasOpd: true, sessions: [], slots: [] }),
+    );
+    await getDoctorSlots(2, '2026-11-18', 4);
+    expect(calls[0].url).toBe(
+      `${BASE}/doctors/2/slots?date=2026-11-18&facilityId=4`,
+    );
+  });
+
+  test('patients on a number: asks that clinic, keeps only that number', async () => {
+    replies.push(
+      ok([
+        { id: 41, fullName: 'Ritu Bansal', phone: '+919876543210' },
+        { id: 42, fullName: 'Other', phone: '+919876543211' },
+        { id: 43, fullName: 'No phone', phone: null },
+      ]),
+    );
+    const found = await patientsOnNumber('9876543210', 4);
+    expect(calls[0].url).toBe(`${BASE}/patients?search=9876543210&limit=10`);
+    expect(headersOf(0)['X-Facility-Id']).toBe('4');
+    expect(headersOf(0).Authorization).toBe('Bearer a');
+    expect(found.map(p => p.id)).toEqual([41]);
+  });
+
+  test('quick booking posts the slot and the patient, returns the message', async () => {
+    replies.push({
+      status: 201,
+      body: {
+        status: 201,
+        success: true,
+        message:
+          'Token P-12 booked for Kavya Rao (new patient registered) at 11:00 AM',
+        data: { patient: { isNew: true }, account: { needsPassword: true } },
+      },
+    });
+    const input = {
+      facilityId: 1,
+      doctorId: 2,
+      date: '2026-11-18',
+      slotTime: '11:00',
+      phone: '9876543210',
+      fullName: 'Kavya Rao',
+    };
+    const result = await quickBook(input);
+    expect(calls[0].url).toBe(`${BASE}/appointments/quick`);
+    expect(calls[0].init.method).toBe('POST');
+    expect(bodyOf(0)).toEqual(input);
+    expect(result.message).toContain('P-12');
   });
 });

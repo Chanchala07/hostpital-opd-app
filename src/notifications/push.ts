@@ -1,7 +1,7 @@
 // Push notifications through Firebase Cloud Messaging (FCM).
 //
 // The server sends every in-app notification as a push too ("Your turn is
-// next", "Your appointment time has moved", "A-14 called to Room 103"…) to the
+// next", "Your appointment time has moved", "P-14 called to Room 103"…) to the
 // tokens registered with POST /devices. While the app is in the background
 // Android shows them itself; while it is open the app shows its own banner.
 //
@@ -29,7 +29,7 @@ export type PushMessage = {
   type: string;
   title: string;
   body: string;
-  /** e.g. { appointmentId: "13", token: "A-13" } — FCM sends strings only. */
+  /** e.g. { appointmentId: "13", token: "P-13" } — FCM sends strings only. */
   data: Record<string, string>;
 };
 

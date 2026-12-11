@@ -39,6 +39,7 @@ import {
   EMPTY_ACCOUNT,
   FIELD_ORDER,
   PASSWORD_MAX,
+  PASSWORD_MIN,
   mobileInput,
   passwordStrength,
   toSignUp,
@@ -376,7 +377,7 @@ export default function CreateAccountScreen({
                 style={styles.passwordInput}
                 value={form.password}
                 onChangeText={t => set('password', t)}
-                placeholder="At least 8 characters"
+                placeholder={`${PASSWORD_MIN} to ${PASSWORD_MAX} characters`}
                 placeholderTextColor={colors.placeholder}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"

@@ -12,6 +12,11 @@ import { AuthContext } from '../src/auth/AuthContext';
 import type { User } from '../src/auth/types';
 import ProfileScreen from '../src/screens/common/ProfileScreen';
 import {
+  formFromMe,
+  profileChanges,
+  validateEditProfile,
+} from '../src/screens/common/editProfileForm';
+import {
   birthdayLabel,
   formatMobile,
   scheduleRows,
@@ -21,8 +26,10 @@ import {
 jest.mock('../src/api/profile', () => ({
   ...jest.requireActual('../src/api/profile'),
   getMyProfile: jest.fn(),
+  updateMyProfile: jest.fn(),
 }));
 const getMyProfile = profileApi.getMyProfile as jest.Mock;
+const updateMyProfile = profileApi.updateMyProfile as jest.Mock;
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -77,7 +84,6 @@ const DOCTOR_ME: profileApi.StaffMe = {
     qualification: 'MBBS, MD (Medicine)',
     registrationNo: 'MMC-2011-48213',
     opdRoom: 'Room 103',
-    tokenPrefix: 'A',
     consultMinutes: 15,
     consultationFee: 500,
     schedule: [...weekdays(1, 5), ...weekdays(6, 6, '12:00')],
@@ -135,6 +141,7 @@ const PATIENT_ME: profileApi.PatientMe = {
 
 beforeEach(() => {
   getMyProfile.mockReset();
+  updateMyProfile.mockReset();
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -143,12 +150,20 @@ async function renderProfile(
   options: { onBack?: () => void; onAddStaff?: () => void } = {},
 ) {
   const signOut = jest.fn();
+  const updateUser = jest.fn();
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     renderer = ReactTestRenderer.create(
       <SafeAreaProvider initialMetrics={metrics}>
         <AuthContext.Provider
-          value={{ user, signIn: jest.fn(), signUp: jest.fn(), signOut }}
+          value={{
+            user,
+            signIn: jest.fn(),
+            signUp: jest.fn(),
+            setFirstPassword: jest.fn(),
+            signOut,
+            updateUser,
+          }}
         >
           <ProfileScreen {...options} />
         </AuthContext.Provider>
@@ -172,7 +187,11 @@ async function renderProfile(
     ReactTestRenderer.act(async () => {
       byId(testID).props.onPress();
     });
-  return { allText, byId, section, press, signOut };
+  const type = (testID: string, value: string) =>
+    ReactTestRenderer.act(async () => {
+      byId(testID).props.onChangeText(value);
+    });
+  return { allText, byId, section, press, type, signOut, updateUser };
 }
 
 test('loads the profile from GET /auth/me, showing the sign-in name meanwhile', async () => {
@@ -212,8 +231,6 @@ test('doctor: work, OPD (fee + grouped schedule) and contact from the API', asyn
       'Sunrise Clinic',
       'Room',
       'Room 103',
-      'Token prefix',
-      'A',
       'Consultation fee',
       '₹500',
       'Mon–Fri',
@@ -297,10 +314,10 @@ test('if the profile fails to load, it says why and can try again', async () => 
   expect(s.section('Work')).toContain('MMC-2011-48213');
 });
 
-test('settings only has Change password; edit is a placeholder', async () => {
-  getMyProfile.mockResolvedValue(DOCTOR_ME);
+test('settings only has Change password; edit is a placeholder for patients', async () => {
+  getMyProfile.mockResolvedValue(PATIENT_ME);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  const s = await renderProfile(DOCTOR);
+  const s = await renderProfile(PATIENT);
   expect(s.allText()).toMatch(/Settings\nChange password\nSign out/);
   expect(s.allText()).not.toMatch(
     /Notifications|Language|Help & support|Privacy & terms/,
@@ -309,6 +326,133 @@ test('settings only has Change password; edit is a placeholder', async () => {
   expect(alert.mock.lastCall?.[0]).toBe('Change password');
   await s.press('edit-profile');
   expect(alert.mock.lastCall?.[0]).toBe('Edit profile');
+  expect(s.byId('edit-save')).toBeUndefined();
+});
+
+test('doctor edits their own name, email and professional details', async () => {
+  getMyProfile.mockResolvedValue(DOCTOR_ME);
+  const s = await renderProfile(DOCTOR);
+  await s.press('edit-profile');
+  // Starts from the saved details; mobile and clinic settings are the admin's
+  expect(s.byId('edit-fullName').props.value).toBe('Dr. Sarah Johnson');
+  expect(s.byId('edit-registrationNo').props.value).toBe('MMC-2011-48213');
+  expect(s.allText()).toContain(
+    'Mobile +91 98765 06543 is how you sign in, so only your facility admin can change it, along with your employee ID and clinic settings (room, token, fee and timings).',
+  );
+  expect(s.byId('edit-phone')).toBeUndefined();
+
+  await s.type('edit-fullName', '  Dr. Sarah J. Johnson ');
+  await s.type('edit-specialization', 'Family medicine');
+  await s.type('edit-registrationNo', '');
+  const saved = {
+    ...DOCTOR_ME,
+    fullName: 'Dr. Sarah J. Johnson',
+    doctor: {
+      ...DOCTOR_ME.doctor!,
+      specialization: 'Family medicine',
+      registrationNo: null,
+    },
+  };
+  updateMyProfile.mockResolvedValue(saved);
+  await s.press('edit-save');
+
+  // Only what changed; a cleared detail is null
+  expect(updateMyProfile).toHaveBeenCalledWith({
+    fullName: 'Dr. Sarah J. Johnson',
+    doctor: { specialization: 'Family medicine', registrationNo: null },
+  });
+  expect(s.byId('edit-save')).toBeUndefined(); // sheet closed
+  expect(s.allText()).toMatch(/Dr\. Sarah J\. Johnson\nDoctor/);
+  expect(s.section('Work')).toContain('Family medicine');
+  expect(s.updateUser).toHaveBeenCalledWith({
+    name: 'Dr. Sarah J. Johnson',
+    email: 'sarah.johnson@swapinfotech.com',
+  });
+});
+
+test('assistant edits name and email; problems are shown on the form', async () => {
+  getMyProfile.mockResolvedValue(ASSISTANT_ME);
+  const s = await renderProfile(ASSISTANT);
+  await s.press('edit-profile');
+  expect(s.byId('edit-specialization')).toBeUndefined();
+  expect(s.byId('edit-note')).toBeDefined();
+  expect(s.allText()).toContain('clinic settings (desk and doctors).');
+
+  // Checked before sending
+  await s.type('edit-fullName', 'N');
+  await s.type('edit-email', 'neha@');
+  await s.press('edit-save');
+  expect(updateMyProfile).not.toHaveBeenCalled();
+  expect(s.byId('error-fullName').props.children).toBe('Enter your full name');
+  expect(s.byId('error-email').props.children).toBe(
+    'Enter a valid email, or leave it empty',
+  );
+
+  // Email used by someone else: shown under the field, sheet stays open
+  await s.type('edit-fullName', 'Neha R. Patil');
+  await s.type('edit-email', 'sarah.johnson@swapinfotech.com');
+  updateMyProfile.mockRejectedValueOnce(
+    new ApiError(
+      'This email is already used by another account',
+      409,
+      'EMAIL_TAKEN',
+    ),
+  );
+  await s.press('edit-save');
+  expect(s.byId('error-email').props.children).toBe(
+    'This email is already used by another account',
+  );
+
+  // Any other failure: a message on the sheet
+  updateMyProfile.mockRejectedValueOnce(
+    new ApiError('Could not reach the server', 0, 'NETWORK'),
+  );
+  await s.press('edit-save');
+  expect(s.byId('edit-failure').props.children).toBe(
+    'Could not reach the server',
+  );
+
+  // Nothing changed: just closes
+  await s.press('edit-cancel');
+  await s.press('edit-profile');
+  await s.press('edit-save');
+  expect(updateMyProfile).toHaveBeenCalledTimes(2);
+  expect(s.byId('edit-save')).toBeUndefined();
+});
+
+test('edit waits for the profile to load', async () => {
+  getMyProfile.mockReturnValue(new Promise(() => {}));
+  const s = await renderProfile(ASSISTANT);
+  expect(s.byId('edit-profile').props.disabled).toBe(true);
+});
+
+test('edit profile form: checks and only the changes', () => {
+  const before = formFromMe(DOCTOR_ME);
+  expect(validateEditProfile(before, true)).toEqual({});
+  expect(
+    validateEditProfile(
+      { ...before, fullName: ' ', qualification: 'x'.repeat(121) },
+      true,
+    ),
+  ).toEqual({
+    fullName: 'Enter your full name',
+    qualification: 'At most 120 characters',
+  });
+  expect(profileChanges(before, before, true)).toEqual({});
+  expect(
+    profileChanges(
+      before,
+      { ...before, email: ' SARAH.JOHNSON@swapinfotech.com ' },
+      true,
+    ),
+  ).toEqual({});
+  expect(profileChanges(before, { ...before, email: '' }, true)).toEqual({
+    email: '',
+  });
+  // Assistants never send doctor details
+  expect(
+    profileChanges(before, { ...before, specialization: 'X' }, false),
+  ).toEqual({});
 });
 
 test('doctors get "Add doctor or assistant"; others do not', async () => {

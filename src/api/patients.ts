@@ -11,8 +11,8 @@ export type RegisteredPatient = {
   /** "PT-20418" */
   patientCode: string;
   fullName: string;
-  age: number;
-  gender: Gender;
+  age: number | null;
+  gender: Gender | null;
   /** "34 M" */
   ageGender: string;
   phone: string | null;
@@ -31,8 +31,8 @@ export const searchPatients = (search: string, limit = 10) =>
 export type NewPatientRequest = {
   fullName: string;
   /** "YYYY-MM-DD" */
-  dateOfBirth: string;
-  gender: Gender;
+  dateOfBirth: string | null;
+  gender: Gender | null;
   /** 10-digit mobile */
   phone: string;
   /** [] = none known */

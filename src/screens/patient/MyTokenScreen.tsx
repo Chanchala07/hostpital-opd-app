@@ -11,7 +11,14 @@ import {
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Bell, Check, MapPin, RotateCw } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  Clock,
+  MapPin,
+  RotateCw,
+} from 'lucide-react-native';
 import {
   cancelMyAppointment,
   checkInMyAppointment,
@@ -352,6 +359,17 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             <Text style={styles.tokenValue} testID="token-value">
               {appointment.token?.label ?? '—'}
             </Text>
+            {/* The time they booked (Est. time below can drift from it) */}
+            {view.bookedTime ? (
+              <View style={styles.bookedPill}>
+                <Clock size={14} color={colors.white} strokeWidth={2.5} />
+                <Text style={styles.bookedText} testID="booked-time">
+                  {`Booked for ${view.bookedTime}${
+                    view.movedTo ? ` · moved to ${view.movedTo}` : ''
+                  }`}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.statsBox}>
               <TokenStat
                 label="Est. time"
@@ -748,6 +766,18 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.white,
   },
+  bookedPill: {
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  bookedText: { fontSize: 13, fontWeight: '700', color: colors.white },
   statsBox: {
     flexDirection: 'row',
     marginTop: 12,

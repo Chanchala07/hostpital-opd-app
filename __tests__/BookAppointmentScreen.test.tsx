@@ -3,8 +3,9 @@
  */
 
 import React from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, Platform, Text } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as bookingApi from '../src/api/booking';
 import type { DaySlots, PortalDoctor, SlotDto } from '../src/api/booking';
@@ -19,6 +20,7 @@ import {
   keepSlot,
   nextOpdDates,
   periodOf,
+  searchDoctors,
   slotsByPeriod,
   toIsoDate,
   visitTypeFor,
@@ -40,6 +42,7 @@ const getFacilities = bookingApi.getFacilities as jest.Mock;
 const getDoctors = bookingApi.getDoctors as jest.Mock;
 const getSlots = bookingApi.getSlots as jest.Mock;
 const bookAppointment = bookingApi.bookAppointment as jest.Mock;
+const androidOpen = DateTimePickerAndroid.open as jest.Mock;
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -161,6 +164,7 @@ beforeEach(() => {
       ),
     );
   bookAppointment.mockReset();
+  androidOpen.mockClear();
 });
 
 afterEach(() => {
@@ -364,6 +368,174 @@ test('if the slot was just taken, it says so and refreshes that day', async () =
   expect(s.summary()).toMatch(/09:45 AM/);
 });
 
+describe('another date from the calendar', () => {
+  /** Today (Thu 15 Oct) up to 90 days ahead. */
+  const FIRST = new Date(2026, 9, 15);
+  const LAST = new Date(2027, 0, 13);
+
+  /** The doctor has no OPD on these dates (e.g. Sunday). */
+  const noOpdOn = (dates: string[]) => {
+    const base = getSlots.getMockImplementation()!;
+    getSlots.mockImplementation(async (doctorId, facilityId, date) =>
+      dates.includes(date)
+        ? { date, hasOpd: false, sessions: [], slots: [] }
+        : base(doctorId, facilityId, date),
+    );
+  };
+
+  /** Android: the date chosen in the last opened system dialog. */
+  const androidPick = (date: Date | undefined, type = 'set') =>
+    ReactTestRenderer.act(async () => {
+      androidOpen.mock.lastCall?.[0].onChange({ type }, date);
+    });
+
+  test('iOS: a calendar sheet; the picked date fills the last tile and is booked', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    bookAppointment.mockResolvedValue({
+      id: 902,
+      slotTime: '09:00',
+      status: 'pending',
+      token: null,
+      doctor: { id: 2, fullName: 'Dr. Sarah Johnson', opdRoom: null },
+      facility: { id: 1, name: 'Sunrise Clinic' },
+    });
+    const s = await renderBooking();
+    expect(s.textIn('date-pick')).toBe('More\ndates');
+    expect(s.byId('date-calendar-picker')).toBeUndefined();
+
+    await s.press('date-pick');
+    const picker = s.byId('date-calendar-picker');
+    expect(picker.props).toMatchObject({
+      mode: 'date',
+      display: 'inline',
+      minimumDate: FIRST,
+      maximumDate: LAST,
+      value: FIRST, // starts at the selected day
+    });
+    await ReactTestRenderer.act(async () => {
+      picker.props.onChange({ type: 'set' }, new Date(2026, 10, 9));
+    });
+    getSlots.mockClear();
+    await s.press('date-calendar-done');
+    expect(getSlots).toHaveBeenCalledWith(2, 1, '2026-11-09');
+    expect(s.byId('date-calendar-picker')).toBeUndefined();
+    expect(s.textIn('date-pick')).toBe('Mon\n9\nNov');
+    expect(s.byId('date-pick').props.accessibilityState.selected).toBe(true);
+    expect(s.byId('date-0').props.accessibilityState.selected).toBe(false);
+    expect(s.allText()).toContain('Date · November');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Mon 9 Nov · 09:00 AM');
+
+    // A tile takes the selection back; the picked date stays in its tile.
+    await s.press('date-1');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Fri 16 · 09:00 AM');
+    expect(s.textIn('date-pick')).toBe('Mon\n9\nNov');
+    // The calendar opens on the picked date; Done picks it again.
+    await s.press('date-pick');
+    expect(s.byId('date-calendar-picker').props.value).toEqual(
+      new Date(2026, 10, 9),
+    );
+    await s.press('date-calendar-done');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Mon 9 Nov · 09:00 AM');
+
+    // Cancel changes nothing.
+    await s.press('date-pick');
+    await s.press('date-calendar-cancel');
+    expect(s.byId('date-calendar-picker')).toBeUndefined();
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Mon 9 Nov · 09:00 AM');
+
+    await s.press('tag-Fever');
+    await s.press('confirm-booking');
+    expect(bookAppointment.mock.calls[0][0]).toMatchObject({
+      doctorId: 2,
+      date: '2026-11-09',
+      slotTime: '09:00',
+    });
+  });
+
+  test('Android: the system calendar; a day without OPD or free slots is not taken', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    slotTable['2|2026-10-17'] = ['full', 'full', 'full', 'full'];
+    slotTable['2|2026-11-14'] = ['full', 'full', 'past', 'full'];
+    noOpdOn(['2026-10-25']);
+    const s = await renderBooking();
+    await s.press('date-pick');
+    expect(s.byId('date-calendar-picker')).toBeUndefined(); // no sheet on Android
+    expect(androidOpen).toHaveBeenCalledTimes(1);
+    expect(androidOpen.mock.calls[0][0]).toMatchObject({
+      mode: 'date',
+      display: 'calendar',
+      minimumDate: FIRST,
+      maximumDate: LAST,
+      value: FIRST,
+    });
+
+    // Cancelled: nothing happens.
+    getSlots.mockClear();
+    await androidPick(undefined, 'dismissed');
+    expect(getSlots).not.toHaveBeenCalled();
+
+    // A Sunday (the dialog may add a time of day): no OPD, nothing selected.
+    await androidPick(new Date(2026, 9, 25, 14, 30));
+    expect(getSlots).toHaveBeenCalledWith(2, 1, '2026-10-25');
+    expect(s.textIn('date-note')).toBe(
+      'Dr. Sarah Johnson has no OPD on Sun, 25 Oct. OPD days: Mon–Sat.',
+    );
+    expect(s.textIn('date-pick')).toBe('More\ndates');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 09:30 AM');
+
+    // Booked out.
+    await androidPick(new Date(2026, 10, 14));
+    expect(s.textIn('date-note')).toBe(
+      'No free slots left on Sat, 14 Nov. Please pick another date.',
+    );
+
+    // A date that already has a tile: selected there, no new request.
+    getSlots.mockClear();
+    await androidPick(new Date(2026, 9, 17)); // its tile says "Full"
+    expect(s.textIn('date-note')).toBe(
+      'No free slots left on Sat, 17 Oct. Please pick another date.',
+    );
+    await androidPick(new Date(2026, 9, 19));
+    expect(getSlots).not.toHaveBeenCalled();
+    expect(s.byId('date-3').props.accessibilityState.selected).toBe(true);
+    expect(s.byId('date-note')).toBeUndefined();
+    expect(s.textIn('date-pick')).toBe('More\ndates');
+
+    // Slots that can't be loaded say so.
+    getSlots.mockRejectedValueOnce(new ApiError('Server is busy', 503, 'BUSY'));
+    await androidPick(new Date(2026, 11, 1));
+    expect(s.textIn('date-note')).toBe('Server is busy');
+    expect(s.summary()).toMatch(/· Mon 19 ·/);
+  });
+
+  test('pull to refresh keeps the picked date; another doctor starts over', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const s = await renderBooking();
+    await s.press('date-pick');
+    await androidPick(new Date(2026, 10, 9));
+    await s.press('slot-09:45');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Mon 9 Nov · 09:45 AM');
+
+    getSlots.mockClear();
+    await s.pull();
+    expect(getSlots.mock.calls.map(c => c[2])).toEqual([
+      '2026-10-15',
+      '2026-10-16',
+      '2026-10-17',
+      '2026-10-19',
+      '2026-10-20',
+      '2026-11-09',
+    ]);
+    expect(s.textIn('date-pick')).toBe('Mon\n9\nNov');
+    expect(s.summary()).toBe('Dr. Sarah Johnson · Mon 9 Nov · 09:45 AM');
+
+    await s.press('doctor-4');
+    expect(s.textIn('date-pick')).toBe('More\ndates');
+    expect(s.summary()).toMatch(/^Dr\. Rajesh Mehta · Fri 16/);
+  });
+});
+
 describe('pull to refresh', () => {
   test('fresh slots; the doctor, date and time stay while still free', async () => {
     const s = await renderBooking();
@@ -549,6 +721,163 @@ describe('time slots on a long OPD day', () => {
 
     await s.press('slot-12:30');
     expect(s.summary()).toBe('Dr. Sarah Johnson · Today 15 · 12:30 PM');
+  });
+});
+
+describe('search by doctor or clinic name', () => {
+  const LAKEVIEW = {
+    id: 2,
+    name: 'Lakeview Clinic',
+    city: null,
+    address: null,
+  };
+  const LAKEVIEW_DOCTORS = [
+    doctor({
+      id: 8,
+      fullName: 'Dr. Meera Iyer',
+      departmentId: 5,
+      departmentName: 'Dermatology',
+      specialization: 'Dermatology',
+      consultationFee: 700,
+    }),
+    doctor({ id: 9, fullName: 'Dr. Kiran Patil', specialization: null }),
+  ];
+
+  beforeEach(() => {
+    getFacilities.mockResolvedValue([SUNRISE, LAKEVIEW]);
+    getDoctors.mockImplementation(async (fid: number) =>
+      fid === 2 ? LAKEVIEW_DOCTORS : DOCTORS,
+    );
+  });
+
+  test('a doctor at another clinic: picking them opens their slots, booking as before', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    bookAppointment.mockResolvedValue({
+      slotTime: '09:00',
+      token: null,
+      doctor: { fullName: 'Dr. Meera Iyer' },
+    });
+    const s = await renderBooking();
+    expect(s.textIn('facility-select')).toBe('Sunrise Clinic');
+
+    await s.type('booking-search', 'meera');
+    // Every clinic's doctors are searched.
+    expect(getDoctors).toHaveBeenCalledWith(1);
+    expect(getDoctors).toHaveBeenCalledWith(2);
+    expect(s.textIn('search-count')).toBe('1 doctor found');
+    expect(s.textIn('result-2-8')).toBe(
+      'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
+    );
+    // The form steps aside while the results show.
+    expect(s.byId('dept-1')).toBeUndefined();
+    expect(s.byId('confirm-booking')).toBeUndefined();
+
+    await s.press('result-2-8');
+    expect(s.byId('booking-search').props.value).toBe(''); // search closed
+    expect(s.textIn('facility-select')).toBe('Lakeview Clinic');
+    expect(s.byId('dept-5').props.accessibilityState.selected).toBe(true);
+    expect(s.byId('doctor-8').props.accessibilityState.checked).toBe(true);
+    expect(getSlots).toHaveBeenCalledWith(8, 2, '2026-10-15');
+    expect(s.summary()).toBe('Dr. Meera Iyer · Today 15 · 09:00 AM');
+
+    await s.press('tag-Fever');
+    await s.press('confirm-booking');
+    expect(bookAppointment.mock.calls[0][0]).toMatchObject({
+      facilityId: 2,
+      doctorId: 8,
+      date: '2026-10-15',
+      slotTime: '09:00',
+    });
+    expect(alert.mock.calls[0][0]).toBe('Booking requested');
+  });
+
+  test("a clinic's name lists its doctors; no match says so; clearing keeps the picks", async () => {
+    const s = await renderBooking();
+    const before = s.summary();
+
+    await s.type('booking-search', 'Lakeview');
+    expect(s.textIn('search-count')).toBe('2 doctors found');
+    expect(s.byId('result-2-8')).toBeDefined();
+    expect(s.byId('result-2-9')).toBeDefined();
+
+    // Clinic and department words together narrow it down.
+    await s.type('booking-search', 'sunrise general');
+    expect(s.textIn('search-count')).toBe('2 doctors found');
+    expect(s.byId('result-1-2')).toBeDefined();
+    expect(s.byId('result-1-4')).toBeDefined();
+    // The doctor already chosen is marked.
+    const stateOf = (testID: string) =>
+      s.byId(testID).findAll(n => n.props.accessibilityState != null)[0].props
+        .accessibilityState;
+    expect(stateOf('result-1-2').selected).toBe(true);
+    expect(stateOf('result-1-4').selected).toBe(false);
+
+    await s.type('booking-search', 'xyz');
+    expect(s.textIn('search-empty')).toMatch(
+      /No doctor or clinic matches “xyz”/,
+    );
+
+    await s.press('clear-search');
+    expect(s.summary()).toBe(before);
+    expect(s.byId('confirm-booking')).toBeDefined();
+  });
+
+  test('a doctor at the clinic already open is chosen without reloading it', async () => {
+    const s = await renderBooking();
+    await s.type('booking-search', 'Dr. Rajesh');
+    const loads = getDoctors.mock.calls.length;
+    await s.press('result-1-4');
+    expect(getDoctors.mock.calls.length).toBe(loads);
+    expect(s.byId('doctor-4').props.accessibilityState.checked).toBe(true);
+    expect(s.summary()).toMatch(/^Dr\. Rajesh Mehta · /);
+  });
+
+  test('if the search cannot load, it offers "Try again"', async () => {
+    const s = await renderBooking();
+    getDoctors.mockRejectedValueOnce(
+      new ApiError("Can't reach the server.", 0, 'NETWORK_ERROR'),
+    );
+    await s.type('booking-search', 'sarah');
+    expect(s.textIn('search-error')).toMatch(/Can't reach the server\./);
+    await s.press('search-error-retry');
+    expect(s.textIn('search-count')).toBe('1 doctor found');
+  });
+
+  test('pull to refresh during a search reloads the doctors', async () => {
+    const s = await renderBooking();
+    await s.type('booking-search', 'iyer');
+    const loads = getDoctors.mock.calls.length;
+    await s.pull();
+    expect(getDoctors.mock.calls.length).toBeGreaterThan(loads + 1);
+    expect(s.textIn('search-count')).toBe('1 doctor found');
+  });
+
+  test('matching: every word, names first, "Dr" and punctuation ignored', () => {
+    const directory = [
+      { facility: SUNRISE, doctors: DOCTORS },
+      { facility: LAKEVIEW, doctors: LAKEVIEW_DOCTORS },
+    ];
+    const ids = (q: string) =>
+      searchDoctors(directory, q).map(m => `${m.facility.id}-${m.doctor.id}`);
+    expect(ids('')).toEqual([]);
+    expect(ids('  ')).toEqual([]);
+    expect(ids('SARAH')).toEqual(['1-2']);
+    expect(ids('dr. sarah johnson')).toEqual(['1-2']);
+    expect(ids('dr')).toHaveLength(5); // every doctor
+    expect(ids('pune')).toEqual(['1-2', '1-4', '1-6']); // the clinic's city
+    expect(ids('paediatrics')).toEqual(['1-6']);
+    expect(ids('lake')).toEqual(['2-8', '2-9']); // part of a clinic name
+    // A doctor named Iyer comes before the doctors of "Iyer Care".
+    const named = [
+      {
+        facility: { ...LAKEVIEW, name: 'Iyer Care' },
+        doctors: [DOCTORS[0]],
+      },
+      ...directory,
+    ];
+    expect(
+      searchDoctors(named, 'iyer').map(m => m.doctor.id),
+    ).toEqual([8, 2]);
   });
 });
 
