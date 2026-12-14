@@ -24,7 +24,8 @@ const VALID: CreateAccountForm = {
 
 test.each([
   ['', 0, ''],
-  ['abc', 1, 'Weak · use at least 8 characters'],
+  ['abcd', 1, 'Weak · use at least 5 characters'],
+  ['abcde', 2, 'Medium · add a number and a symbol'],
   ['abcdefgh', 2, 'Medium · add a number and a symbol'],
   ['abcdefg1', 2, 'Medium · add a symbol and a capital letter'],
   ['Abcdefg1', 3, 'Good · add a symbol'],
@@ -74,7 +75,7 @@ test('an empty form lists every field', () => {
     mobile: 'Enter your mobile number.',
     dob: 'Enter date of birth.',
     gender: 'Choose a gender.',
-    password: 'Use at least 8 characters.',
+    password: 'Use at least 5 characters.',
     agreed: 'Please accept the Terms and Privacy Policy.',
   });
 });
@@ -85,14 +86,14 @@ test('checks the date of birth, mobile and password length', () => {
       ...VALID,
       dob: '19/11/2026',
       mobile: '1234567890',
-      password: 'x'.repeat(73),
+      password: 'x'.repeat(17),
     },
     TODAY,
   );
   expect(errors).toEqual({
     dob: "Date of birth can't be in the future.",
     mobile: INVALID_MOBILE,
-    password: 'Use 72 characters or fewer.',
+    password: 'Use 16 characters or fewer.',
   });
   expect(validateCreateAccount({ ...VALID, dob: '31/02/1990' }, TODAY)).toEqual(
     { dob: 'Use DD/MM/YYYY, e.g. 15/08/1987.' },

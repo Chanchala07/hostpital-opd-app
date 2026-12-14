@@ -130,6 +130,25 @@ export async function registerPatient(input: PatientSignUp): Promise<User> {
   return startSession(result);
 }
 
+/**
+ * First sign-in of a patient the clinic registered at the desk (sign-in
+ * answered 403 PASSWORD_NOT_SET): sets their password (5–16 characters) and
+ * signs in (POST /auth/patient/first-password; answers like
+ * /auth/patient/login). 409 PASSWORD_ALREADY_SET: sign in normally.
+ */
+export async function setFirstPassword(
+  mobile: string,
+  password: string,
+): Promise<User> {
+  const result = await post('/auth/patient/first-password', {
+    phone: mobile,
+    password,
+    confirmPassword: password,
+    deviceName: DEVICE_NAME,
+  });
+  return startSession(result);
+}
+
 /** Keeps the tokens of a sign-in and returns the app user. */
 async function startSession(result: LoginResponse): Promise<User> {
   const role = APP_ROLES[result.user.role];

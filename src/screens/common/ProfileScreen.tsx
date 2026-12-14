@@ -22,7 +22,13 @@ import Avatar from '../../components/Avatar';
 import SignOutButton from '../../components/SignOutButton';
 import { colors } from '../../theme/colors';
 import { comingSoon } from '../../utils/format';
-import { getMyProfile } from '../../api/profile';
+import {
+  getMyProfile,
+  isPatientMe,
+  type MeResponse,
+  type StaffMe,
+} from '../../api/profile';
+import EditProfileSheet from './EditProfileSheet';
 import {
   toProfileDetails,
   type ProfileDetails,
@@ -31,7 +37,7 @@ import {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; details: ProfileDetails }
+  | { status: 'ready'; details: ProfileDetails; me: MeResponse }
   | { status: 'error'; message: string };
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -56,18 +62,19 @@ type Props = {
 
 /** Profile for every role: who you are, role details, settings, sign out. */
 export default function ProfileScreen({ onBack, onAddStaff }: Props) {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const insets = useSafeAreaInsets();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const [editing, setEditing] = useState(false);
   const mounted = useRef(true);
 
   // GET /auth/me (sent with the Bearer token by the API client).
   const load = useCallback(async () => {
     try {
-      const details = toProfileDetails(await getMyProfile());
+      const me = await getMyProfile();
       if (mounted.current) {
-        setState({ status: 'ready', details });
+        setState({ status: 'ready', details: toProfileDetails(me), me });
       }
     } catch (e) {
       if (mounted.current) {
@@ -107,6 +114,22 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
   const name = details?.name ?? user.name;
   const headline =
     details?.headline ?? (state.status === 'loading' ? 'Loading…' : '');
+  // Doctors and assistants edit their own details (patients: later).
+  const staffMe: StaffMe | null =
+    state.status === 'ready' && !isPatientMe(state.me) ? state.me : null;
+  const isPatient = user.role === 'patient';
+  const editProfile = () => {
+    if (isPatient) {
+      comingSoon('Edit profile');
+    } else if (staffMe) {
+      setEditing(true);
+    }
+  };
+  const saved = (me: StaffMe) => {
+    setState({ status: 'ready', details: toProfileDetails(me), me });
+    updateUser({ name: me.fullName, email: me.email });
+    setEditing(false);
+  };
 
   return (
     <View style={styles.screen}>
@@ -161,14 +184,17 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
           </View>
           <Pressable
             testID="edit-profile"
-            onPress={() => comingSoon('Edit profile')}
+            onPress={editProfile}
+            disabled={!isPatient && !staffMe}
             hitSlop={6}
             style={({ pressed }) => [
               styles.editButton,
+              !isPatient && !staffMe && styles.editButtonOff,
               pressed && styles.pressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Edit profile"
+            accessibilityState={{ disabled: !isPatient && !staffMe }}
           >
             <PenLine size={18} color={colors.primary} />
           </Pressable>
@@ -248,6 +274,15 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
         <SignOutButton />
         <Text style={styles.footer}>SWAP INFOTECH · Hospital OPD</Text>
       </ScrollView>
+
+      {staffMe ? (
+        <EditProfileSheet
+          visible={editing}
+          me={staffMe}
+          onClose={() => setEditing(false)}
+          onSaved={saved}
+        />
+      ) : null}
     </View>
   );
 }
@@ -336,6 +371,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  editButtonOff: { opacity: 0.4 },
 
   // Lists (details + settings)
   listCard: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 },

@@ -3,6 +3,7 @@
  */
 
 import React from 'react';
+import ReactTestRenderer from 'react-test-renderer';
 import { AuthContext } from '../src/auth/AuthContext';
 import * as profileApi from '../src/api/profile';
 import * as queueApi from '../src/api/queue';
@@ -14,7 +15,7 @@ import {
   johnsonQueue,
   mehtaQueue,
 } from '../test-utils/fixtures';
-import { mount, pinDate, unmountAll } from '../test-utils/render';
+import { flush, mount, pinDate, unmountAll } from '../test-utils/render';
 
 jest.mock('../src/api/profile', () => ({
   ...jest.requireActual('../src/api/profile'),
@@ -32,6 +33,17 @@ jest.mock('../src/api/queue', () => ({
 }));
 
 const getMyProfile = profileApi.getMyProfile as jest.Mock;
+const navigate = jest.fn();
+/** Screen focus listeners the desk adds (to refresh when shown again). */
+let focusListeners: (() => void)[] = [];
+const addListener = jest.fn((event: string, listener: () => void) => {
+  if (event === 'focus') {
+    focusListeners.push(listener);
+  }
+  return () => {
+    focusListeners = focusListeners.filter(l => l !== listener);
+  };
+});
 const api = queueApi as unknown as Record<string, jest.Mock>;
 
 const assistant = {
@@ -44,6 +56,9 @@ const assistant = {
 
 beforeEach(() => {
   pinDate(NOW);
+  navigate.mockReset();
+  addListener.mockClear();
+  focusListeners = [];
   getMyProfile.mockReset().mockResolvedValue(ASSISTANT_ME);
   api.getQueue
     .mockReset()
@@ -74,12 +89,14 @@ const renderDesk = () =>
         user: assistant,
         signIn: jest.fn(),
         signUp: jest.fn(),
+        setFirstPassword: jest.fn(),
         signOut: jest.fn(),
+        updateUser: jest.fn(),
       }}
     >
       <AssistantDeskProvider>
         <AssistantDashboardScreen
-          navigation={{ navigate: jest.fn() } as never}
+          navigation={{ navigate, addListener } as never}
           route={{ key: 'Desk', name: 'Desk' } as never}
         />
       </AssistantDeskProvider>
@@ -144,4 +161,21 @@ test('switching doctor shows that doctor’s queue', async () => {
   expect(text).toContain('Waiting · Dr. Mehta');
   expect(text).toContain('Sunil Joshi');
   expect(s.exists('late-card')).toBe(false);
+});
+
+test('Book appointment opens the booking screen', async () => {
+  const s = await renderDesk();
+  expect(s.textIn('open-desk-booking')).toContain('Book appointment');
+  await s.press('open-desk-booking');
+  expect(navigate).toHaveBeenCalledWith('DeskBooking');
+});
+
+test('coming back to the desk (e.g. after booking) reloads the queues', async () => {
+  await renderDesk();
+  expect(api.getQueue).toHaveBeenCalledTimes(2);
+  await ReactTestRenderer.act(async () => {
+    focusListeners.forEach(listener => listener());
+  });
+  await flush();
+  expect(api.getQueue).toHaveBeenCalledTimes(4);
 });

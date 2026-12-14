@@ -8,22 +8,18 @@
 import React, { useImperativeHandle, useRef, useState } from 'react';
 import {
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   TextInput,
   View,
   type TextInputInstance,
   type TextInputProps,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar } from 'lucide-react-native';
-import DateTimePicker, {
-  DateTimePickerAndroid,
-} from '@react-native-community/datetimepicker';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { colors } from '../theme/colors';
+import DatePickerSheet from './DatePickerSheet';
 import { formStyles } from './FormControls';
 
 export type DateFieldHandle = {
@@ -80,7 +76,6 @@ export default function DateField({
   onBlur?: TextInputProps['onBlur'];
   ref?: React.Ref<DateFieldHandle>;
 }) {
-  const insets = useSafeAreaInsets();
   const inputRef = useRef<TextInputInstance>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [draft, setDraft] = useState<Date>(() => new Date());
@@ -156,61 +151,21 @@ export default function DateField({
       </View>
 
       {Platform.OS !== 'android' ? (
-        <Modal
+        <DatePickerSheet
           visible={sheetOpen}
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setSheetOpen(false)}
-        >
-          <Pressable
-            style={styles.backdrop}
-            onPress={() => setSheetOpen(false)}
-          >
-            <Pressable
-              style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
-              onPress={() => {}}
-            >
-              <View style={styles.sheetHeader}>
-                <Pressable
-                  testID={`${testID}-cancel`}
-                  onPress={() => setSheetOpen(false)}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.cancel}>Cancel</Text>
-                </Pressable>
-                <Text style={styles.sheetTitle}>{title}</Text>
-                <Pressable
-                  testID={`${testID}-done`}
-                  onPress={() => {
-                    pick(draft);
-                    setSheetOpen(false);
-                  }}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.done}>Done</Text>
-                </Pressable>
-              </View>
-              <DateTimePicker
-                testID={`${testID}-picker`}
-                value={draft}
-                mode="date"
-                display="spinner"
-                minimumDate={minimumDate}
-                maximumDate={maximumDate ?? new Date()}
-                themeVariant="light"
-                textColor={colors.text}
-                onChange={(_event, date) => {
-                  if (date) {
-                    setDraft(date);
-                  }
-                }}
-              />
-            </Pressable>
-          </Pressable>
-        </Modal>
+          value={draft}
+          onChange={setDraft}
+          onDone={() => {
+            pick(draft);
+            setSheetOpen(false);
+          }}
+          onCancel={() => setSheetOpen(false)}
+          title={title}
+          display="spinner"
+          minimumDate={minimumDate}
+          maximumDate={maximumDate ?? new Date()}
+          testID={testID}
+        />
       ) : null}
     </>
   );
@@ -241,27 +196,4 @@ const styles = StyleSheet.create({
   },
   invalid: { borderColor: colors.error },
   pressed: { opacity: 0.6, backgroundColor: colors.primarySoft },
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(15, 23, 42, 0.4)',
-  },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingTop: 8,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  sheetTitle: { fontSize: 16, fontWeight: '700', color: colors.navy },
-  cancel: { fontSize: 15, color: colors.muted },
-  done: { fontSize: 15, fontWeight: '700', color: colors.primary },
 });

@@ -11,7 +11,7 @@ export type MyPrescription = {
   /** Visit day, "YYYY-MM-DD". */
   date: string;
   finalizedAt: string | null;
-  /** "A-12" */
+  /** "P-12" */
   token: string | null;
   complaint: string | null;
   diagnosis: string | null;

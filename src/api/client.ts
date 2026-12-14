@@ -51,6 +51,8 @@ export type RequestOptions = {
   body?: unknown;
   /** false for sign-in / refresh calls that must not send a token. */
   auth?: boolean;
+  /** Extra headers, e.g. X-Facility-Id (which clinic a staff call is for). */
+  headers?: Record<string, string>;
 };
 
 type Envelope = {
@@ -60,7 +62,7 @@ type Envelope = {
   data?: unknown;
 };
 
-/** Response `data` plus the server's message (e.g. "A-12 checked in"). */
+/** Response `data` plus the server's message (e.g. "P-12 checked in"). */
 export type ApiResult<T> = { data: T; message: string };
 
 async function send<T>(
@@ -68,7 +70,10 @@ async function send<T>(
   options: RequestOptions,
 ): Promise<ApiResult<T>> {
   const { method = 'GET', body, auth = true } = options;
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...options.headers,
+  };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }

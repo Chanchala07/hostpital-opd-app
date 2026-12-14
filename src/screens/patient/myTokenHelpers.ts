@@ -31,6 +31,10 @@ export type TokenView = {
   banner: { tone: BannerTone; title: string; body: string | null };
   /** Small caps line on the token card, e.g. "YOUR TURN IS NEXT". */
   headline: string;
+  /** The time the patient booked, e.g. "10:30 AM" (null without a slot). */
+  bookedTime: string | null;
+  /** The slot the queue moved them to for being late; null if not moved. */
+  movedTo: string | null;
   estimatedTime: string;
   ahead: string;
   position: string;
@@ -61,6 +65,8 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
   const base: TokenView = {
     banner: { tone: 'success', title: 'Appointment confirmed', body: null },
     headline: a.statusLabel.toUpperCase(),
+    bookedTime: moved ?? (a.slotLabel || a.slotTime ? slot : null),
+    movedTo: moved ? slot : null,
     estimatedTime: q?.estimatedTimeLabel ?? slot,
     ahead: q?.peopleAhead != null ? String(q.peopleAhead) : '—',
     position: q?.position != null ? `#${q.position}` : '—',

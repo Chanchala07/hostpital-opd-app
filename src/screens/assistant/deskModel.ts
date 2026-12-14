@@ -9,7 +9,7 @@ import { formatSlotTime, formatTime } from '../../utils/format';
 
 export type DeskPatient = {
   appointmentId: number;
-  /** "A-12"; "—" before a token is issued. */
+  /** "P-12"; "—" before a token is issued. */
   token: string;
   name: string;
   /** "34 M" */

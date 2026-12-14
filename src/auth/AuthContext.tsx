@@ -11,6 +11,7 @@ import {
   login,
   logout,
   registerPatient,
+  setFirstPassword,
   type PatientSignUp,
 } from '../api/auth';
 import { onSessionExpired } from '../api/client';
@@ -23,7 +24,14 @@ type AuthContextValue = {
   signIn: (mobile: string, password: string) => Promise<void>;
   /** New patient: creates the account and signs in. Throws like signIn. */
   signUp: (account: PatientSignUp) => Promise<void>;
+  /**
+   * Patient registered by the clinic (sign-in said PASSWORD_NOT_SET): sets
+   * their first password and signs in. Throws like signIn.
+   */
+  setFirstPassword: (mobile: string, password: string) => Promise<void>;
   signOut: () => void;
+  /** After editing your own profile: show the saved name / email. */
+  updateUser: (changes: Partial<Pick<User, 'name' | 'email'>>) => void;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -67,6 +75,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await signingOut.current;
         setUser(await registerPatient(account));
       },
+      setFirstPassword: async (mobile, password) => {
+        await signingOut.current;
+        setUser(await setFirstPassword(mobile, password));
+      },
       signOut: () => {
         signedIn.current = false;
         setUser(null);
@@ -74,6 +86,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // revoke it on the server. Both in the background.
         signingOut.current = stopPush().then(logout, logout);
       },
+      updateUser: changes =>
+        setUser(current => (current ? { ...current, ...changes } : current)),
     }),
     [user],
   );

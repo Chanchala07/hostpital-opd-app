@@ -60,7 +60,7 @@ export function RegisteredCard({
           {p.fullName}
         </Text>
         <Text style={styles.meta} numberOfLines={1}>
-          {[p.ageGender, p.patientCode].join(' · ')}
+          {[p.ageGender, p.patientCode].filter(Boolean).join(' · ')}
         </Text>
         <Text style={styles.meta} numberOfLines={1}>
           {visits}

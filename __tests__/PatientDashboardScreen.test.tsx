@@ -53,7 +53,9 @@ async function renderHome() {
         user: patient,
         signIn: jest.fn(),
         signUp: jest.fn(),
+        setFirstPassword: jest.fn(),
         signOut: jest.fn(),
+        updateUser: jest.fn(),
       }}
     >
       <PatientDashboardScreen

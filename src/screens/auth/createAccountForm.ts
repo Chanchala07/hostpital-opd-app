@@ -41,9 +41,9 @@ export const FIELD_ORDER: (keyof CreateAccountForm)[] = [
   'agreed',
 ];
 
-export const PASSWORD_MIN = 8;
-/** bcrypt only uses the first 72 bytes; the server refuses longer ones. */
-export const PASSWORD_MAX = 72;
+/** A patient password is 5 to 16 characters (the server refuses others). */
+export const PASSWORD_MIN = 5;
+export const PASSWORD_MAX = 16;
 
 /** The mobile field: digits only, at most 10 (shared with sign-in). */
 export { mobileInput } from '../../utils/phone';

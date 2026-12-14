@@ -144,7 +144,7 @@ export default function PatientRecordScreen({ navigation, route }: Props) {
           </Text>
           {p ? (
             <Text style={styles.subtitle}>
-              {[p.ageGender, p.patientCode].join(' · ')}
+              {[p.ageGender, p.patientCode].filter(Boolean).join(' · ')}
             </Text>
           ) : null}
         </View>

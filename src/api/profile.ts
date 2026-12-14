@@ -14,6 +14,22 @@ export type OpdSessionDto = {
   slotMinutes: number;
 };
 
+/** A doctor an assistant works for. */
+export type AssignedDoctor = {
+  id: number;
+  fullName: string;
+  departmentName?: string | null;
+  opdRoom?: string | null;
+};
+
+export type AssistantFacility = {
+  id: number;
+  name: string;
+  isPrimary: boolean;
+  desk: string | null;
+  doctors: AssignedDoctor[];
+};
+
 export type StaffMe = {
   id: number;
   role: ApiRole;
@@ -31,14 +47,16 @@ export type StaffMe = {
     qualification: string | null;
     registrationNo: string | null;
     opdRoom: string | null;
-    tokenPrefix: string | null;
     consultMinutes: number | null;
     consultationFee: number | null;
     schedule: OpdSessionDto[];
   } | null;
   assistant: {
     desk: string | null;
-    doctors: { id: number; fullName: string }[];
+    /** My doctors at the clinic I am working in now. */
+    doctors: AssignedDoctor[];
+    /** Every clinic I work in, with my doctors there. */
+    facilities?: AssistantFacility[];
   } | null;
 };
 
@@ -47,9 +65,9 @@ export type PatientProfileDto = {
   patientCode: string;
   fullName: string;
   /** "YYYY-MM-DD" */
-  dateOfBirth: string;
-  gender: 'female' | 'male' | 'other';
-  age: number;
+  dateOfBirth: string | null;
+  gender: 'female' | 'male' | 'other' | null;
+  age: number | null;
   allergies: string[];
   conditions: string[];
 };
@@ -72,3 +90,22 @@ export const isPatientMe = (me: MeResponse): me is PatientMe =>
   'profiles' in me;
 
 export const getMyProfile = () => apiRequest<MeResponse>('/auth/me');
+
+/**
+ * PATCH /auth/me (doctor / assistant): what they may change about themselves.
+ * Send only what changed; null clears a doctor detail, "" clears the email.
+ * The mobile (sign-in ID), employee ID and clinic settings stay with the
+ * facility admin.
+ */
+export type OwnProfileUpdate = {
+  fullName?: string;
+  email?: string;
+  doctor?: {
+    specialization?: string | null;
+    qualification?: string | null;
+    registrationNo?: string | null;
+  };
+};
+
+export const updateMyProfile = (changes: OwnProfileUpdate) =>
+  apiRequest<StaffMe>('/auth/me', { method: 'PATCH', body: changes });

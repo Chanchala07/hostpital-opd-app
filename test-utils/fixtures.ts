@@ -131,7 +131,6 @@ export function johnsonQueue(): QueueSnapshot {
       fullName: 'Dr. Sarah Johnson',
       departmentName: 'General Medicine',
       opdRoom: 'Room 103',
-      tokenPrefix: 'A',
       consultMinutes: 10,
       availability: { status: 'available', label: 'In OPD' },
       sessions: [
@@ -173,7 +172,6 @@ export function mehtaQueue(): QueueSnapshot {
       id: 3,
       fullName: 'Dr. Rajesh Mehta',
       opdRoom: 'Room 105',
-      tokenPrefix: 'B',
       availability: { status: 'on_break', label: 'On break' },
     },
     stats: { total: 1, waiting: 1, inRoom: 0, notArrived: 0, seen: 0 },
@@ -221,7 +219,6 @@ export const DOCTOR_ME: StaffMe = {
     qualification: null,
     registrationNo: null,
     opdRoom: 'Room 103',
-    tokenPrefix: 'A',
     consultMinutes: 10,
     consultationFee: 500,
     schedule: [],

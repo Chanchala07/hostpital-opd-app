@@ -19,13 +19,14 @@ export type AddStaffForm = {
   /** 10 digits, without +91. */
   phone: string;
   email: string;
+  /** Default password they sign in with (PASSWORD_MIN–PASSWORD_MAX characters). */
+  password: string;
   // Doctor
   specialization: string;
   qualification: string;
   registrationNo: string;
   departmentId: number | null;
   opdRoom: string;
-  tokenPrefix: string;
   fee: string;
   /** Index = weekday: 0 = Sunday … 6 = Saturday. */
   schedule: DaySchedule[];
@@ -39,6 +40,10 @@ export type StaffErrors = Partial<Record<string, string>>;
 
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** Length limits of the default password (the backend checks the same). */
+export const PASSWORD_MIN = 5;
+export const PASSWORD_MAX = 16;
+
 /** Slot lengths the backend accepts. */
 export const SLOT_MINUTES = [5, 10, 15, 20, 30, 45, 60];
 
@@ -49,7 +54,7 @@ export const TIME_OPTIONS = Array.from({ length: 33 }, (_, i) => {
   return `${hh}:${minutes % 60 === 0 ? '00' : '30'}`;
 });
 
-/** Blank form, with the facility's suggested token letter and timetable. */
+/** Blank form, with the facility's timetable. */
 export function initialForm(options: StaffFormOptions): AddStaffForm {
   const { startTime, endTime, slotMinutes, weekdays } = options.defaultSchedule;
   return {
@@ -57,12 +62,12 @@ export function initialForm(options: StaffFormOptions): AddStaffForm {
     fullName: '',
     phone: '',
     email: '',
+    password: '',
     specialization: '',
     qualification: '',
     registrationNo: '',
     departmentId: null,
     opdRoom: '',
-    tokenPrefix: options.suggestedTokenPrefix ?? '',
     fee: '',
     schedule: WEEKDAYS.map((_, weekday) => ({
       open: weekdays.includes(weekday),
@@ -95,9 +100,17 @@ export function validateStaff(form: AddStaffForm): StaffErrors {
   if (!/^[6-9]\d{9}$/.test(form.phone)) {
     errors.phone = 'Enter a 10-digit mobile number.';
   }
-  // Optional: without an email the invite goes by SMS only (sign-in is by mobile number).
+  // Optional (sign-in is by mobile number).
   if (form.email.trim() && !isValidEmail(form.email)) {
     errors.email = 'Check the email address, or leave it empty.';
+  }
+  if (!form.password) {
+    errors.password = 'Set a password for them.';
+  } else if (
+    form.password.length < PASSWORD_MIN ||
+    form.password.length > PASSWORD_MAX
+  ) {
+    errors.password = `Password must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`;
   }
 
   if (form.role === 'doctor') {
@@ -123,9 +136,6 @@ export function validateStaff(form: AddStaffForm): StaffErrors {
       errors.departmentId = 'Choose a department.';
     }
     required(form.opdRoom, 'Enter the OPD room.', errors, 'opdRoom');
-    if (!/^[A-Z]{1,3}$/.test(form.tokenPrefix)) {
-      errors.tokenPrefix = '1–3 letters, e.g. C';
-    }
     const fee = Number(form.fee);
     if (!form.fee || !(fee >= 0 && fee <= 100000)) {
       errors.fee = 'Enter the fee (₹0–1,00,000).';
@@ -155,6 +165,7 @@ export function toNewStaff(form: AddStaffForm): NewStaff {
     fullName: form.fullName.trim().replace(/\s+/g, ' '),
     phone: form.phone,
     ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
+    password: form.password,
   };
   if (form.role === 'assistant') {
     return {
@@ -172,7 +183,6 @@ export function toNewStaff(form: AddStaffForm): NewStaff {
       registrationNo: form.registrationNo.trim(),
       departmentId: form.departmentId ?? 0,
       opdRoom: form.opdRoom.trim(),
-      tokenPrefix: form.tokenPrefix,
       consultationFee: Number(form.fee),
       schedule: form.schedule.flatMap((day, weekday) =>
         day.open
@@ -194,5 +204,4 @@ export function toNewStaff(form: AddStaffForm): NewStaff {
 export const CONFLICT_FIELDS: Record<string, keyof AddStaffForm> = {
   EMAIL_TAKEN: 'email',
   PHONE_TAKEN: 'phone',
-  TOKEN_PREFIX_TAKEN: 'tokenPrefix',
 };
