@@ -7,6 +7,17 @@ import { arrivalTime } from '../assistant/deskModel';
 
 export type PatientStatus = 'in_room' | 'waiting' | 'not_arrived' | 'seen';
 
+/**
+ * The list's filter chips. 'queue' = in the room + waiting; the others are
+ * one status each, as counted on the doctor's home (Waiting = checked in).
+ */
+export type PatientFilter =
+  | 'all'
+  | 'queue'
+  | 'waiting'
+  | 'not_arrived'
+  | 'seen';
+
 export type TodayPatient = {
   appointmentId: number;
   patientId: number;

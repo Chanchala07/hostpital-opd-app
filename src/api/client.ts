@@ -53,6 +53,8 @@ export type RequestOptions = {
   auth?: boolean;
   /** Extra headers, e.g. X-Facility-Id (which clinic a staff call is for). */
   headers?: Record<string, string>;
+  /** Longer than the usual REQUEST_TIMEOUT_MS, e.g. for a photo upload. */
+  timeoutMs?: number;
 };
 
 type Envelope = {
@@ -82,7 +84,10 @@ async function send<T>(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? REQUEST_TIMEOUT_MS,
+  );
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {

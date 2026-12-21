@@ -29,20 +29,80 @@ export function visitsSummary(
     .join(' · ');
 }
 
-/** "Temp 101.2 °F · BP 118/78 · Pulse 96 · SpO₂ 97% · 72 kg", or null. */
-export function vitalsLine(v: Vitals | null | undefined): string | null {
+export type VitalItem = {
+  key: string;
+  label: string;
+  value: string;
+  /** Fever. */
+  alert: boolean;
+};
+
+/** Only what was measured, as label/value tiles. */
+export function vitalItems(v: Vitals | null | undefined): VitalItem[] {
   if (!v) {
+    return [];
+  }
+  const items: (VitalItem | null)[] = [
+    v.temperatureF != null
+      ? {
+          key: 'temp',
+          label: 'Temp',
+          value: `${v.temperatureF} °F`,
+          alert: v.hasFever,
+        }
+      : null,
+    v.bp ? { key: 'bp', label: 'BP', value: v.bp, alert: false } : null,
+    v.pulse != null
+      ? { key: 'pulse', label: 'Pulse', value: `${v.pulse}`, alert: false }
+      : null,
+    v.spo2 != null
+      ? { key: 'spo2', label: 'SpO₂', value: `${v.spo2}%`, alert: false }
+      : null,
+    v.weightKg != null
+      ? {
+          key: 'weight',
+          label: 'Weight',
+          value: `${v.weightKg} kg`,
+          alert: false,
+        }
+      : null,
+    v.heightCm != null
+      ? {
+          key: 'height',
+          label: 'Height',
+          value: `${v.heightCm} cm`,
+          alert: false,
+        }
+      : null,
+  ];
+  return items.filter((i): i is VitalItem => i !== null);
+}
+
+/** The reason the server fills in for a desk booking; not a complaint. */
+const DESK_BOOKING_REASON = 'booked at the desk';
+
+/** What the patient came with, or null when nothing real was noted. */
+export function realComplaint(c: string | null | undefined): string | null {
+  const text = c?.trim();
+  if (!text || text.toLowerCase() === DESK_BOOKING_REASON) {
     return null;
   }
-  const parts = [
-    v.temperatureF != null ? `Temp ${v.temperatureF} °F` : null,
-    v.bp ? `BP ${v.bp}` : null,
-    v.pulse != null ? `Pulse ${v.pulse}` : null,
-    v.spo2 != null ? `SpO₂ ${v.spo2}%` : null,
-    v.weightKg != null ? `${v.weightKg} kg` : null,
-  ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : null;
+  return text;
 }
+
+/** "2026-08-12" → { day: '12', month: 'Aug', year: '2026' } */
+export function dateBlock(iso: string) {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return { day: String(d), month: MONTHS[m - 1], year: String(y) };
+}
+
+/** "1 medicine", "3 medicines" */
+export const medicinesCount = (n: number) =>
+  `${n} ${n === 1 ? 'medicine' : 'medicines'}`;
+
+/** "1 report", "2 reports" */
+export const reportsCount = (n: number) =>
+  `${n} ${n === 1 ? 'report' : 'reports'}`;
 
 /** "1-0-1 · 5 days · After food · Avoid driving" */
 export function doseLine(m: PrescriptionItem): string {
@@ -54,4 +114,15 @@ export function doseLine(m: PrescriptionItem): string {
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+/** "₹500 · Paid" */
+export function feeLabel(fee: {
+  amount: number | string;
+  paymentStatus: string;
+}) {
+  const status = fee.paymentStatus.replace(/_/g, ' ');
+  return `₹${Number(fee.amount)} · ${status[0].toUpperCase()}${status.slice(
+    1,
+  )}`;
 }

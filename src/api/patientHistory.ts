@@ -10,7 +10,8 @@ import type { PrescriptionItem } from './visits';
 export const PATIENTS_PAGE = 20;
 
 /**
- * Every patient registered at the clinic, most recently updated first.
+ * All patients, most recently updated first. For a doctor the server lists only
+ * their own patients at this clinic (booked, seen or registered by them).
  * `search`: name, phone or PT code. The array is directly in `data`.
  */
 export const listClinicPatients = (page = 1, search = '') =>
@@ -126,3 +127,64 @@ export const getVisitHistory = (patientId: number) =>
 
 export const getLabReports = (patientId: number) =>
   apiRequest<LabReport[]>(`/patients/${patientId}/reports`);
+
+/** GET /patients/{id}/visits/{visitId}: one visit, the whole day. */
+export type VisitDetail = {
+  id: number;
+  appointmentId: number | null;
+  /** "YYYY-MM-DD" */
+  visitDate: string;
+  status: 'in_progress' | 'completed';
+  complaint: string | null;
+  diagnosis: string | null;
+  advice: string | null;
+  testsAdvised: string[];
+  outcome: string | null;
+  doctor: { id: number; fullName: string; departmentName: string | null };
+  /** Consultation started / finished (ISO times). */
+  startedAt: string;
+  completedAt: string | null;
+  consultationMinutes: number | null;
+  /** The booking the visit came from (null for an old visit without one). */
+  appointment: {
+    id: number;
+    appointmentCode: string;
+    /** "P-12" */
+    token: string | null;
+    /** "10:15 AM" */
+    slotLabel: string | null;
+    /** "New", "Follow-up"… */
+    visitTypeLabel: string | null;
+    /** "OPD desk", "Patient app"… */
+    sourceLabel: string | null;
+    reason: string | null;
+    symptoms: string[];
+    patientNote: string | null;
+    fee: { amount: number | string; paymentStatus: string } | null;
+    bookedAt: string;
+    checkedInAt: string | null;
+    /** From arriving to the consultation starting. */
+    waitedMinutes: number | null;
+  } | null;
+  vitals: Vitals | null;
+  prescription: {
+    id: number;
+    rxCode: string | null;
+    status: 'draft' | 'final';
+    items: PrescriptionItem[];
+  } | null;
+  followUp: {
+    date: string;
+    appointment: {
+      id: number;
+      token: string | null;
+      slotLabel: string | null;
+      statusLabel: string;
+    } | null;
+  } | null;
+  /** Lab reports added for this visit. */
+  reports: LabReport[];
+};
+
+export const getVisitDetail = (patientId: number, visitId: number) =>
+  apiRequest<VisitDetail>(`/patients/${patientId}/visits/${visitId}`);

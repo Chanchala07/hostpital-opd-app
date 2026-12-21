@@ -12,7 +12,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronRight, Pill } from 'lucide-react-native';
+import { ArrowLeft, Camera, ChevronRight, Pill } from 'lucide-react-native';
 import {
   listMyPrescriptions,
   MY_PRESCRIPTIONS_PAGE,
@@ -253,7 +253,10 @@ export default function MyPrescriptionsScreen({ navigation }: Props) {
   );
 }
 
-/** One visit's prescription: day, what it was for, doctor and medicines. */
+/**
+ * One visit's prescription: day, what it was for, doctor, medicines and how
+ * many photos the doctor took of the paper prescription.
+ */
 function PrescriptionRow({
   rx,
   ongoing,
@@ -306,6 +309,14 @@ function PrescriptionRow({
             {medicinesPreview(rx)}
           </Text>
         </View>
+        {rx.photoCount ? (
+          <View testID={`rx-${rx.id}-photos`} style={styles.medsRow}>
+            <Camera size={14} color={colors.muted} />
+            <Text style={styles.meds}>
+              {rx.photoCount === 1 ? '1 photo' : `${rx.photoCount} photos`}
+            </Text>
+          </View>
+        ) : null}
         {ongoing || rx.rxCode ? (
           <View style={styles.tagRow}>
             {ongoing ? (

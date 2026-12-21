@@ -94,8 +94,7 @@ export function keepSlot(day: DaySlots, current: string | null): string | null {
 /** After fresh slots: the same date while it has free slots, else the first that has. */
 export function keepDayIndex(days: DaySlots[], date: string | null) {
   const same = days.findIndex(d => d.date === date && freeSlots(d).length > 0);
-  const index =
-    same >= 0 ? same : days.findIndex(d => freeSlots(d).length > 0);
+  const index = same >= 0 ? same : days.findIndex(d => freeSlots(d).length > 0);
   return index >= 0 ? index : null;
 }
 
@@ -175,10 +174,215 @@ const searchable = (text: string) =>
     .trim();
 
 /**
+ * A health problem the patient can pick ("Hair & skin") to see the doctors
+ * who treat it, at every clinic.
+ */
+export type HealthProblem = {
+  id: string;
+  label: string;
+  /**
+   * Starts of words in a doctor's department, specialty or qualification
+   * that mean they treat it ("dermatolog" → Dermatology, Dermatologist).
+   * A trailing space means the whole word ("ent " → ENT, not "Enteric").
+   */
+  treatedBy: string[];
+  /** Words a patient may type for it in the search ("acne", "knee"). */
+  words: string[];
+};
+
+/** The problems offered under the search box, in that order. */
+export const HEALTH_PROBLEMS: HealthProblem[] = [
+  {
+    id: 'fever',
+    label: 'Fever & cold',
+    treatedBy: [
+      'general medicine',
+      'general physician',
+      'general practi',
+      'family medicine',
+      'internal medicine',
+      'physician',
+    ],
+    words: [
+      'fever',
+      'cold',
+      'cough',
+      'flu',
+      'viral',
+      'infection',
+      'headache',
+      'stomach',
+      'vomiting',
+      'acidity',
+      'diarrhoea',
+      'diarrhea',
+      'typhoid',
+      'malaria',
+      'dengue',
+      'bp',
+      'diabetes',
+      'sugar',
+      'thyroid',
+      'weakness',
+    ],
+  },
+  {
+    id: 'skin',
+    label: 'Hair & skin',
+    treatedBy: [
+      'dermatolog',
+      'skin',
+      'hair',
+      'cosmetolog',
+      'tricholog',
+      'venereolog',
+    ],
+    words: [
+      'hair',
+      'skin',
+      'dandruff',
+      'baldness',
+      'acne',
+      'pimple',
+      'pimples',
+      'rash',
+      'rashes',
+      'itch',
+      'itching',
+      'eczema',
+      'psoriasis',
+      'fungal',
+      'pigmentation',
+      'nail',
+      'nails',
+      'allergy',
+      'dermatologist',
+    ],
+  },
+  {
+    id: 'bones',
+    label: 'Bones & joints',
+    treatedBy: [
+      'orthopaed',
+      'orthoped',
+      'sports medicine',
+      'rheumatolog',
+      'physiotherap',
+      'spine',
+    ],
+    words: [
+      'bone',
+      'bones',
+      'joint',
+      'joints',
+      'knee',
+      'back',
+      'neck',
+      'shoulder',
+      'spine',
+      'hip',
+      'ankle',
+      'wrist',
+      'elbow',
+      'muscle',
+      'fracture',
+      'sprain',
+      'arthritis',
+      'ortho',
+      'orthopedic',
+    ],
+  },
+  {
+    id: 'ent',
+    label: 'Ear, nose & throat',
+    treatedBy: ['ent ', 'otolaryngolog', 'otorhinolaryngolog', 'ear nose'],
+    words: [
+      'ent',
+      'ear',
+      'ears',
+      'earache',
+      'nose',
+      'throat',
+      'sinus',
+      'tonsil',
+      'tonsils',
+      'hearing',
+      'snoring',
+      'voice',
+    ],
+  },
+  {
+    id: 'child',
+    label: 'Child health',
+    treatedBy: ['paediatric', 'pediatric', 'child', 'neonat'],
+    words: [
+      'child',
+      'children',
+      'baby',
+      'babies',
+      'kid',
+      'kids',
+      'infant',
+      'newborn',
+      'vaccine',
+      'vaccination',
+      'paediatrician',
+      'pediatrician',
+    ],
+  },
+  {
+    id: 'women',
+    label: 'Women’s health',
+    treatedBy: ['gynaecolog', 'gynecolog', 'obstetric', 'women'],
+    words: [
+      'women',
+      'woman',
+      'pregnancy',
+      'pregnant',
+      'period',
+      'periods',
+      'menstrual',
+      'pcos',
+      'pcod',
+      'gynae',
+      'gyne',
+      'fertility',
+      'menopause',
+      'gynaecologist',
+      'gynecologist',
+    ],
+  },
+];
+
+/** Does the doctor's department, specialty or qualification treat it? */
+export function treats(doctor: PortalDoctor, problem: HealthProblem): boolean {
+  const about = ` ${searchable(
+    [doctor.departmentName, doctor.specialization, doctor.qualification]
+      .filter(Boolean)
+      .join(' '),
+  )} `;
+  return problem.treatedBy.some(start => about.includes(` ${start}`));
+}
+
+/**
+ * The problems a search names: "acne" → Hair & skin, "knee pain" → Bones &
+ * joints. A word being typed counts from 3 letters ("kne" → knee).
+ */
+export function problemsIn(query: string): HealthProblem[] {
+  const typed = searchable(query).split(' ').filter(Boolean);
+  return HEALTH_PROBLEMS.filter(problem =>
+    typed.some(t =>
+      problem.words.some(w => w === t || (t.length >= 3 && w.startsWith(t))),
+    ),
+  );
+}
+
+/**
  * Doctors for a search by doctor name or clinic name (the doctor's specialty
  * and department count too). Every word typed has to match; "Dr" is ignored,
  * since not every name has it. Name matches come first, then the doctors of
- * a matching clinic, each group in clinic order.
+ * a matching clinic, then the doctors who treat a problem it names ("skin"),
+ * each group in clinic order.
  */
 export function searchDoctors(
   directory: ClinicDoctors[],
@@ -189,26 +393,46 @@ export function searchDoctors(
     return [];
   }
   const words = typed.filter(w => w !== 'dr');
+  const named = problemsIn(query);
   const byName: DoctorMatch[] = [];
   const others: DoctorMatch[] = [];
+  const byProblem: DoctorMatch[] = [];
   directory.forEach(({ facility, doctors }) => {
     const clinic = searchable(`${facility.name} ${facility.city ?? ''}`);
     doctors.forEach(doctor => {
       const name = searchable(doctor.fullName);
       const all = searchable(
-        [
-          name,
-          doctor.specialization,
-          doctor.departmentName,
-          clinic,
-        ].join(' '),
+        [name, doctor.specialization, doctor.departmentName, clinic].join(' '),
       );
       if (words.every(w => name.includes(w))) {
         byName.push({ facility, doctor });
       } else if (words.every(w => all.includes(w))) {
         others.push({ facility, doctor });
+      } else if (named.some(problem => treats(doctor, problem))) {
+        byProblem.push({ facility, doctor });
       }
     });
   });
-  return [...byName, ...others];
+  return [...byName, ...others, ...byProblem];
+}
+
+/**
+ * The doctors listed for a problem picked under the search box: all who
+ * treat it, at every clinic; with something typed too, only those the
+ * search finds. No problem picked: just the search.
+ */
+export function findDoctors(
+  directory: ClinicDoctors[],
+  query: string,
+  problem: HealthProblem | null,
+): DoctorMatch[] {
+  if (problem == null) {
+    return searchDoctors(directory, query);
+  }
+  const pool = searchable(query)
+    ? searchDoctors(directory, query)
+    : directory.flatMap(({ facility, doctors }) =>
+        doctors.map(doctor => ({ facility, doctor })),
+      );
+  return pool.filter(m => treats(m.doctor, problem));
 }

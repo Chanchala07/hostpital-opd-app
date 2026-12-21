@@ -1,7 +1,7 @@
 // Assistant desk: book a patient into a doctor's free slot with just their
 // mobile number and name (POST /appointments/quick).
 
-import { apiCall, apiRequest } from './client';
+import { ApiError, apiCall, apiRequest } from './client';
 import type { DaySlots } from './booking';
 import type { RegisteredPatient } from './patients';
 
@@ -21,13 +21,52 @@ export const getDoctorSlots = (
     }`,
   );
 
-/** Patients this clinic already has on a 10-digit mobile number. */
-export const patientsOnNumber = async (mobile: string, facilityId?: number) => {
+/** Someone on a mobile number, to put a name to it in the booking popup. */
+export type NumberPatient = {
+  id: number;
+  /** "PT-21075" */
+  patientCode: string;
+  fullName: string;
+  /** "34 M"; '' when not known. */
+  ageGender: string;
+  /** Already registered at this clinic (else booking adds them here). */
+  registeredHere: boolean;
+};
+
+/**
+ * Everyone on a 10-digit mobile number, in any clinic (also patient-app
+ * sign-ups who never booked), the one booking would pick first
+ * (GET /patients/on-number). A server without it: this clinic's registry.
+ */
+export const patientsOnNumber = async (
+  mobile: string,
+  facilityId?: number,
+): Promise<NumberPatient[]> => {
+  const headers = clinicHeader(facilityId);
+  try {
+    return await apiRequest<NumberPatient[]>(
+      `/patients/on-number?phone=${encodeURIComponent(mobile)}`,
+      { headers },
+    );
+  } catch (e) {
+    // Not on this server yet: 404, or GET /patients/:id refusing the "id".
+    if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 400)) {
+      throw e;
+    }
+  }
   const found = await apiRequest<RegisteredPatient[]>(
     `/patients?search=${encodeURIComponent(mobile)}&limit=10`,
-    { headers: clinicHeader(facilityId) },
+    { headers },
   );
-  return found.filter(p => (p.phone ?? '').replace(/\D/g, '').endsWith(mobile));
+  return found
+    .filter(p => (p.phone ?? '').replace(/\D/g, '').endsWith(mobile))
+    .map(p => ({
+      id: p.id,
+      patientCode: p.patientCode,
+      fullName: p.fullName,
+      ageGender: p.ageGender,
+      registeredHere: true,
+    }));
 };
 
 export type QuickBookInput = {

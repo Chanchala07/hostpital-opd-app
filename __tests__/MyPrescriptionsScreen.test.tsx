@@ -178,3 +178,15 @@ test('load failure offers "Try again"', async () => {
   await s.press('load-error-retry');
   expect(s.ids(/^rx-\d+$/)).toHaveLength(3);
 });
+
+test('says how many photos the doctor took of a prescription', async () => {
+  list.mockResolvedValue([
+    myRx({ photoCount: 3 }),
+    { ...GASTRITIS, photoCount: 1 },
+    { ...LAST_YEAR, photoCount: 0 },
+  ]);
+  const s = await renderList();
+  expect(s.textIn('rx-31-photos')).toBe('3 photos');
+  expect(s.textIn('rx-32-photos')).toBe('1 photo');
+  expect(s.exists('rx-33-photos')).toBe(false);
+});

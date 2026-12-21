@@ -1,4 +1,6 @@
 <resources>
     <!-- Push notification accent (the app's primary blue) -->
     <color name="notification_accent">#1D4FC4</color>
+    <!-- Launch screen: the splash video's own white, so the system splash runs straight into it -->
+    <color name="splash_background">#FFFFFF</color>
 </resources>

@@ -1,4 +1,9 @@
-import { pickCurrent, tokenView } from '../src/screens/patient/myTokenHelpers';
+import {
+  isPastVisit,
+  pickCurrent,
+  progressSteps,
+  tokenView,
+} from '../src/screens/patient/myTokenHelpers';
 import { TODAY, myAppointment, myDetail } from '../test-utils/fixtures';
 
 describe('pickCurrent', () => {
@@ -155,5 +160,99 @@ describe('tokenView', () => {
     expect(v.queueNote).toBe(
       'Your slot is 10:30 AM. Your place in the queue shows on the day.',
     );
+  });
+});
+
+describe('progressSteps (Visit progress)', () => {
+  const keys = (steps: ReturnType<typeof progressSteps>) =>
+    steps.map(s => `${s.key}:${s.done ? 'done' : 'open'}`);
+
+  test('"Visit completed" comes last, open until the doctor finishes', () => {
+    const steps = progressSteps(myDetail(1, { status: 'checked_in' }));
+    expect(keys(steps)).toEqual([
+      'booked:done',
+      'confirmed:done',
+      'checked_in:done',
+      'in_consultation:open',
+      'completed:open',
+    ]);
+    expect(steps[4]).toEqual({
+      key: 'completed',
+      label: 'Visit completed',
+      at: null,
+      done: false,
+    });
+  });
+
+  test('a completed visit: every step done, with the time it ended', () => {
+    const steps = progressSteps(
+      myDetail(1, {
+        status: 'completed',
+        completedAt: '2026-11-18T11:20:00.000Z',
+      }),
+    );
+    // Check-in / consultation had no time saved, but they happened.
+    expect(keys(steps).every(k => k.endsWith(':done'))).toBe(true);
+    expect(steps[4].at).toBe('2026-11-18T11:20:00.000Z');
+
+    // Older servers: the time from the "completed" timeline event.
+    const fromTimeline = progressSteps(
+      myDetail(1, {
+        status: 'completed',
+        timeline: [
+          {
+            id: 9,
+            event: 'completed',
+            label: 'Consultation completed',
+            note: null,
+            at: '2026-11-18T11:25:00.000Z',
+          },
+        ],
+      }),
+    );
+    expect(fromTimeline[4].at).toBe('2026-11-18T11:25:00.000Z');
+  });
+
+  test('a server that sends the step itself is left as it is', () => {
+    const a = myDetail(1);
+    const own = [
+      ...a.steps,
+      {
+        key: 'completed' as const,
+        label: 'Completed',
+        at: null,
+        done: false,
+      },
+    ];
+    expect(progressSteps({ ...a, steps: own })).toBe(own);
+  });
+});
+
+describe('isPastVisit (as the "Past" tab)', () => {
+  test('closed visits are past, any day', () => {
+    for (const status of [
+      'completed',
+      'cancelled',
+      'no_show',
+      'declined',
+    ] as const) {
+      expect(isPastVisit(myAppointment(1, { status }), TODAY)).toBe(true);
+    }
+  });
+
+  test('an earlier day that was never closed is past; today and later are not', () => {
+    expect(
+      isPastVisit(myAppointment(1, { opdDate: '2026-11-17' }), TODAY),
+    ).toBe(true);
+    expect(isPastVisit(myAppointment(1), TODAY)).toBe(false);
+    expect(
+      isPastVisit(myAppointment(1, { status: 'in_consultation' }), TODAY),
+    ).toBe(false);
+    expect(
+      isPastVisit(
+        myAppointment(1, { opdDate: '2026-11-20', status: 'pending' }),
+        TODAY,
+      ),
+    ).toBe(false);
   });
 });

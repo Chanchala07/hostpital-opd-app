@@ -6,6 +6,7 @@ import {
   login,
   logout,
   registerPatient,
+  resetPassword,
   setFirstPassword,
 } from '../src/api/auth';
 import { registerDevice, removeDevice } from '../src/api/devices';
@@ -16,9 +17,22 @@ import {
 } from '../src/api/deskBooking';
 import { getVisit, savePrescription } from '../src/api/visits';
 import {
+  FIND_MAX_PAGES,
+  findPrescriptionOf,
   getMyPrescription,
   listMyPrescriptions,
+  MY_PRESCRIPTIONS_PAGE,
+  type MyPrescription,
 } from '../src/api/myPrescriptions';
+import {
+  deleteVisitPhoto,
+  listVisitPhotos,
+  photoSource,
+  UPLOAD_TIMEOUT_MS,
+  uploadVisitPhoto,
+} from '../src/api/visitPhotos';
+import { REQUEST_TIMEOUT_MS } from '../src/api/config';
+import { myRx } from '../test-utils/prescriptions';
 import {
   ApiError,
   apiRequest,
@@ -290,6 +304,37 @@ describe('registerPatient (Create your account)', () => {
   });
 });
 
+describe('resetPassword (Forgot password)', () => {
+  test('sends the number and the new password, without a token', async () => {
+    setSession({ accessToken: 'access-1', refreshToken: 'refresh-1' });
+    replies.push(ok(undefined));
+    await expect(
+      resetPassword('9876543210', 'Kavya@27'),
+    ).resolves.toBeUndefined();
+    expect(calls[0].url).toBe(`${BASE}/auth/reset-password`);
+    expect(calls[0].init.method).toBe('POST');
+    expect(bodyOf(0)).toEqual({ phone: '9876543210', password: 'Kavya@27' });
+    expect(headersOf(0).Authorization).toBeUndefined();
+  });
+
+  test('an unknown number is an error with the server’s message', async () => {
+    replies.push(
+      fail(
+        404,
+        'ACCOUNT_NOT_FOUND',
+        'No account is registered with this mobile number',
+      ),
+    );
+    await expect(resetPassword('9123456780', 'Kavya@27')).rejects.toMatchObject(
+      {
+        status: 404,
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'No account is registered with this mobile number',
+      },
+    );
+  });
+});
+
 describe('authenticated requests', () => {
   beforeEach(() => {
     setSession({ accessToken: 'access-1', refreshToken: 'refresh-1' });
@@ -406,6 +451,83 @@ describe('prescription', () => {
     await getMyPrescription(31);
     expect(calls[1].url).toBe(`${BASE}/me/prescriptions/31`);
   });
+
+  test('patient: one profile only', async () => {
+    replies.push(ok([]));
+    await listMyPrescriptions(1, 113);
+    expect(calls[0].url).toBe(
+      `${BASE}/me/prescriptions?page=1&limit=20&patientId=113`,
+    );
+  });
+
+  describe("findPrescriptionOf (a past visit's prescription)", () => {
+    /** Priya's visit with Dr. Sarah Johnson on 16 Nov, token A-12. */
+    const VISIT = {
+      patientId: 113,
+      doctorId: 2,
+      facilityId: 1,
+      date: '2026-11-16',
+      token: 'A-12',
+    };
+    const row = (id: number, over: Partial<MyPrescription> = {}) =>
+      myRx({
+        id,
+        patient: { id: 113, patientCode: 'PT-113', fullName: 'Priya Nair' },
+        ...over,
+      });
+    /** A full page of other visits (token A-99), the last one on `lastDate`. */
+    const fullPage = (lastDate: string) =>
+      Array.from({ length: MY_PRESCRIPTIONS_PAGE }, (_, i) =>
+        row(100 + i, {
+          token: 'A-99',
+          date: i === MY_PRESCRIPTIONS_PAGE - 1 ? lastDate : '2026-11-17',
+        }),
+      );
+
+    test('the one with the same doctor, clinic, day and token', async () => {
+      replies.push(
+        ok([
+          row(50, { date: '2026-11-17' }),
+          row(51, { token: 'A-3' }), // another visit that day
+          row(52, {
+            doctor: { id: 9, fullName: 'Dr. K', departmentName: null },
+          }),
+          row(31),
+        ]),
+        ok({ id: 31 }),
+      );
+      expect(await findPrescriptionOf(VISIT)).toEqual({ id: 31 });
+      expect(calls[0].url).toBe(
+        `${BASE}/me/prescriptions?page=1&limit=20&patientId=113`,
+      );
+      expect(calls[1].url).toBe(`${BASE}/me/prescriptions/31`);
+    });
+
+    test('reads the next page while it is still newer than the visit', async () => {
+      replies.push(ok(fullPage('2026-11-16')), ok([row(31)]), ok({ id: 31 }));
+      expect(await findPrescriptionOf(VISIT)).toEqual({ id: 31 });
+      expect(calls[1].url).toContain('page=2&');
+    });
+
+    test('none: stops at the last page, or once past the visit day', async () => {
+      replies.push(ok([row(50, { date: '2026-11-17' })]));
+      expect(await findPrescriptionOf(VISIT)).toBeNull();
+      expect(calls).toHaveLength(1);
+
+      calls = [];
+      replies.push(ok(fullPage('2026-11-15')));
+      expect(await findPrescriptionOf(VISIT)).toBeNull();
+      expect(calls).toHaveLength(1);
+    });
+
+    test('gives up after FIND_MAX_PAGES pages', async () => {
+      for (let i = 0; i < FIND_MAX_PAGES; i++) {
+        replies.push(ok(fullPage('2026-11-17')));
+      }
+      expect(await findPrescriptionOf(VISIT)).toBeNull();
+      expect(calls).toHaveLength(FIND_MAX_PAGES);
+    });
+  });
 });
 
 describe('setFirstPassword (registered by the clinic, no password yet)', () => {
@@ -477,19 +599,63 @@ describe('desk booking (assistant: mobile number + name)', () => {
     );
   });
 
-  test('patients on a number: asks that clinic, keeps only that number', async () => {
-    replies.push(
-      ok([
-        { id: 41, fullName: 'Ritu Bansal', phone: '+919876543210' },
-        { id: 42, fullName: 'Other', phone: '+919876543211' },
-        { id: 43, fullName: 'No phone', phone: null },
-      ]),
-    );
-    const found = await patientsOnNumber('9876543210', 4);
-    expect(calls[0].url).toBe(`${BASE}/patients?search=9876543210&limit=10`);
+  test('patients on a number: anyone in the database on it, asked for that clinic', async () => {
+    const meena = {
+      id: 51,
+      patientCode: 'PT-21090',
+      fullName: 'Meena Joshi',
+      ageGender: '41 F',
+      registeredHere: false,
+    };
+    replies.push(ok([meena]));
+    const found = await patientsOnNumber('9566700001', 4);
+    expect(calls[0].url).toBe(`${BASE}/patients/on-number?phone=9566700001`);
     expect(headersOf(0)['X-Facility-Id']).toBe('4');
     expect(headersOf(0).Authorization).toBe('Bearer a');
-    expect(found.map(p => p.id)).toEqual([41]);
+    expect(found).toEqual([meena]);
+  });
+
+  test.each([
+    ['404', fail(404, 'ROUTE_NOT_FOUND')],
+    ['400 (taken for GET /patients/:id)', fail(400, 'VALIDATION_ERROR')],
+  ])(
+    'patients on a number, older server (%s): that clinic’s registry, only that number',
+    async (_, notThere) => {
+      replies.push(
+        notThere,
+        ok([
+          {
+            id: 41,
+            patientCode: 'PT-21075',
+            fullName: 'Ritu Bansal',
+            ageGender: '31 F',
+            phone: '+919876543210',
+          },
+          { id: 42, fullName: 'Other', phone: '+919876543211' },
+          { id: 43, fullName: 'No phone', phone: null },
+        ]),
+      );
+      const found = await patientsOnNumber('9876543210', 4);
+      expect(calls[1].url).toBe(`${BASE}/patients?search=9876543210&limit=10`);
+      expect(headersOf(1)['X-Facility-Id']).toBe('4');
+      expect(found).toEqual([
+        {
+          id: 41,
+          patientCode: 'PT-21075',
+          fullName: 'Ritu Bansal',
+          ageGender: '31 F',
+          registeredHere: true,
+        },
+      ]);
+    },
+  );
+
+  test('patients on a number: other failures are not hidden', async () => {
+    replies.push(fail(500, 'SERVER_ERROR'));
+    await expect(patientsOnNumber('9876543210')).rejects.toMatchObject({
+      status: 500,
+    });
+    expect(calls).toHaveLength(1);
   });
 
   test('quick booking posts the slot and the patient, returns the message', async () => {
@@ -516,5 +682,75 @@ describe('desk booking (assistant: mobile number + name)', () => {
     expect(calls[0].init.method).toBe('POST');
     expect(bodyOf(0)).toEqual(input);
     expect(result.message).toContain('P-12');
+  });
+});
+
+describe('prescription photos of a visit', () => {
+  const PHOTO = {
+    id: 7,
+    mimeType: 'image/jpeg',
+    sizeBytes: 284113,
+    uploadedAt: '2026-12-15T06:40:12.000Z',
+    uploadedBy: { id: 2, fullName: 'Dr. Sarah Johnson' },
+    mine: true,
+    path: '/patients/41/visits/88/photos/7',
+  };
+
+  test('list, upload (base64 JSON), delete', async () => {
+    setSession({ accessToken: 'access-1', refreshToken: 'refresh-1' });
+    replies.push(ok([PHOTO]), ok(PHOTO), ok(null));
+
+    await expect(listVisitPhotos(41, 88)).resolves.toEqual([PHOTO]);
+    expect(calls[0].url).toBe(`${BASE}/patients/41/visits/88/photos`);
+
+    await expect(uploadVisitPhoto(41, 88, 'QUJD')).resolves.toEqual(PHOTO);
+    expect(calls[1].url).toBe(`${BASE}/patients/41/visits/88/photos`);
+    expect(calls[1].init.method).toBe('POST');
+    expect(bodyOf(1)).toEqual({ image: 'QUJD' });
+    expect(headersOf(1).Authorization).toBe('Bearer access-1');
+
+    await deleteVisitPhoto(PHOTO);
+    expect(calls[2].url).toBe(`${BASE}/patients/41/visits/88/photos/7`);
+    expect(calls[2].init.method).toBe('DELETE');
+  });
+
+  test('an upload waits longer than other calls before giving up', async () => {
+    jest.useFakeTimers();
+    try {
+      globalThis.fetch = jest.fn(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted')),
+            );
+          }),
+      ) as typeof fetch;
+      let settled = false;
+      const upload = uploadVisitPhoto(41, 88, 'QUJD')
+        .catch(e => e)
+        .finally(() => {
+          settled = true;
+        });
+      // past the usual 15 s: still sending
+      jest.advanceTimersByTime(REQUEST_TIMEOUT_MS + 1000);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(UPLOAD_TIMEOUT_MS);
+      const error = await upload;
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error.code).toBe('TIMEOUT');
+      expect(UPLOAD_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the image is loaded with the sign-in token', () => {
+    setSession({ accessToken: 'access-1', refreshToken: 'refresh-1' });
+    expect(photoSource(PHOTO)).toEqual({
+      uri: `${BASE}/patients/41/visits/88/photos/7`,
+      headers: { Authorization: 'Bearer access-1' },
+    });
   });
 });

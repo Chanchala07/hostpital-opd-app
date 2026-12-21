@@ -41,6 +41,7 @@ import type {
   RootStackParamList,
 } from '../../navigation/types';
 import { useNotifications } from '../../notifications/NotificationsContext';
+import type { PatientFilter } from '../common/patientListModel';
 import { colors } from '../../theme/colors';
 import { userMessage } from '../../utils/errors';
 import {
@@ -213,7 +214,7 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
       return result;
     });
 
-  const finish = async (diagnosis: string, callNextToo: boolean) => {
+  const finish = async (diagnosis: string | null, callNextToo: boolean) => {
     const card = completing;
     if (!card) {
       return;
@@ -225,7 +226,7 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
         throw new Error('No visit for this appointment');
       }
       const completed = await queueApi.completeVisit(visitId, {
-        diagnosis,
+        ...(diagnosis ? { diagnosis } : {}), // none written: left out
         callNext: callNextToo,
       });
       return { ...completed, visitId };
@@ -311,6 +312,9 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
               })
             }
             onSeeAll={() => navigation.navigate('Patients')}
+            onShowPatients={filter =>
+              navigation.navigate('Patients', { filter })
+            }
           />
         </ScrollView>
       )}
@@ -338,6 +342,7 @@ function Dashboard({
   onCheckIn,
   onOpenRecord,
   onSeeAll,
+  onShowPatients,
 }: {
   queue: QueueSnapshot;
   now: Date;
@@ -354,6 +359,8 @@ function Dashboard({
   /** The patient's past prescriptions, visits and reports. */
   onOpenRecord: (card: QueueCard) => void;
   onSeeAll: () => void;
+  /** A stat card: today's patients with that status. */
+  onShowPatients: (filter: PatientFilter) => void;
 }) {
   const { doctor, stats, nowServing: patient, line, late, waiting } = queue;
   const available = doctor.availability.status === 'available';
@@ -567,41 +574,49 @@ function Dashboard({
         )}
       </View>
 
-      {/* Stats */}
+      {/* Stats: each opens today's patients on the same status */}
       <View style={styles.statsRow}>
         <StatCard
+          testID="stat-today"
           icon={Calendar}
           tint={colors.primary}
           tintBg={colors.primarySoft}
           label="Today"
           value={stats.total}
           caption="appointments"
+          onPress={() => onShowPatients('all')}
         />
         <StatCard
+          testID="stat-waiting"
           icon={Clock}
           tint={colors.warning}
           tintBg={colors.warningSoft}
           label="Waiting"
           value={stats.waiting}
           caption="checked in"
+          onPress={() => onShowPatients('waiting')}
         />
       </View>
       <View style={styles.statsRow}>
         <StatCard
+          testID="stat-seen"
           icon={Check}
           tint={colors.success}
           tintBg={colors.successSoft}
           label="Seen"
           value={stats.seen}
           caption={`about ${doctor.consultMinutes} min each`}
+          onPress={() => onShowPatients('seen')}
         />
         <StatCard
+          testID="stat-not-arrived"
           icon={UserX}
           tint={colors.danger}
           tintBg={colors.dangerSoft}
           label="Not arrived"
           value={stats.notArrived}
           caption={late.length ? `${late.length} late` : 'booked'}
+          onPress={() => onShowPatients('not_arrived')}
         />
       </View>
 
@@ -700,7 +715,10 @@ function RoomButton({
   );
 }
 
-/** Diagnosis is required to close the visit (the server finalises the Rx). */
+/**
+ * "Finish visit": closes it (the server finalises the Rx). The diagnosis is
+ * optional; null when left blank.
+ */
 function CompleteVisitSheet({
   patient,
   busy,
@@ -710,7 +728,7 @@ function CompleteVisitSheet({
   patient: QueueCard | null;
   busy: boolean;
   onClose: () => void;
-  onComplete: (diagnosis: string, callNext: boolean) => void;
+  onComplete: (diagnosis: string | null, callNext: boolean) => void;
 }) {
   const insets = useSafeAreaInsets();
   const [diagnosis, setDiagnosis] = useState('');
@@ -722,11 +740,13 @@ function CompleteVisitSheet({
   }, [patient]);
 
   const submit = (callNext: boolean) => {
-    if (diagnosis.trim().length < 2) {
-      setError('Enter a diagnosis.');
+    const text = diagnosis.trim();
+    // The server takes 2 characters or more, or none at all.
+    if (text.length === 1) {
+      setError('Enter at least 2 characters, or leave it blank.');
       return;
     }
-    onComplete(diagnosis.trim(), callNext);
+    onComplete(text || null, callNext);
   };
 
   return (
@@ -758,7 +778,7 @@ function CompleteVisitSheet({
               setDiagnosis(text);
               setError(null);
             }}
-            placeholder="Diagnosis, e.g. Viral fever"
+            placeholder="Diagnosis (optional), e.g. Viral fever"
             placeholderTextColor={colors.placeholder}
             style={[styles.sheetInput, error && styles.sheetInputError]}
             autoFocus
@@ -808,6 +828,7 @@ function CompleteVisitSheet({
   );
 }
 
+/** A count for today; tapping it lists those patients. */
 function StatCard({
   icon: Icon,
   tint,
@@ -815,6 +836,8 @@ function StatCard({
   label,
   value,
   caption,
+  testID,
+  onPress,
 }: {
   icon: LucideIcon;
   tint: string;
@@ -822,9 +845,22 @@ function StatCard({
   label: string;
   value: number;
   caption: string;
+  testID: string;
+  onPress: () => void;
 }) {
   return (
-    <View style={[styles.card, styles.statCard]}>
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.card,
+        styles.statCard,
+        pressed && styles.pressed,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${value}, ${caption}`}
+      accessibilityHint="Shows these patients"
+    >
       <View style={styles.statHeader}>
         <View style={[styles.statIcon, { backgroundColor: tintBg }]}>
           <Icon size={16} color={tint} strokeWidth={2.2} />
@@ -835,7 +871,7 @@ function StatCard({
       <Text style={styles.mutedSmall} numberOfLines={1}>
         {caption}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 

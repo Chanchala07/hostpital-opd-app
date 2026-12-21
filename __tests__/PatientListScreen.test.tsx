@@ -17,6 +17,7 @@ import PatientListScreen, {
   REGISTRY_SEARCH_DELAY_MS,
   type PatientListViewer,
 } from '../src/screens/common/PatientListScreen';
+import type { PatientFilter } from '../src/screens/common/patientListModel';
 import {
   ASSISTANT_ME,
   DOCTOR_ME,
@@ -111,6 +112,7 @@ async function renderList(
     onFocus?: (cb: () => void) => () => void;
     onAddPatient?: () => void;
     onOpenPatient?: (patientId: number) => void;
+    show?: { filter: PatientFilter };
   } = {},
 ) {
   const onBack = jest.fn();
@@ -136,7 +138,9 @@ test('a doctor sees today’s patients from their queue: in room, line, then see
   const s = await renderList('doctor');
   expect(getQueue).toHaveBeenCalledWith(undefined); // "my" queue
   expect(s.allText()).toContain('Today · Room 103 · 6 patients');
-  expect(s.allText()).toMatch(/All\n6\nIn queue\n2\nNot arrived\n3\nSeen\n1/);
+  expect(s.allText()).toMatch(
+    /All\n6\nIn queue\n2\nWaiting\n1\nNot arrived\n3\nSeen\n1/,
+  );
   // Line order: A-14 (2nd), A-15 (3rd), then A-12 who is late and out of line.
   expect(s.cards()).toEqual(['11', '13', '14', '15', '12', '10']);
 
@@ -348,6 +352,70 @@ test('an empty day says so', async () => {
   const s = await renderList('doctor');
   expect(s.allText()).toContain('Today · Room 103 · 0 patients');
   expect(s.textIn('patients-empty')).toBe('No patients booked for today yet.');
+});
+
+describe('opened from a stat card on the doctor’s home', () => {
+  // Dr. Johnson's home: Today 6 · Waiting 1 · Seen 1 · Not arrived 3.
+  const STAT = {
+    all: 'total',
+    waiting: 'waiting',
+    seen: 'seen',
+    not_arrived: 'notArrived',
+  } as const;
+
+  test.each([
+    ['all', ['11', '13', '14', '15', '12', '10']],
+    ['waiting', ['13']], // checked in; not A-11, who is in the room
+    ['seen', ['10']],
+    ['not_arrived', ['14', '15', '12']],
+  ] as const)(
+    '"%s" lists exactly the patients the card counted',
+    async (filter, ids) => {
+      const s = await renderList('doctor', { show: { filter } });
+      expect(s.cards()).toEqual(ids);
+      expect(s.cards()).toHaveLength(johnson().stats[STAT[filter]]);
+      expect(s.byId(`filter-${filter}`).props.accessibilityState).toEqual({
+        selected: true,
+      });
+    },
+  );
+
+  test('each tap applies again: today’s list, search cleared, on the card’s filter', async () => {
+    let tap!: (filter: PatientFilter) => void;
+    function FromHome() {
+      const [show, setShow] = React.useState<{ filter: PatientFilter }>({
+        filter: 'seen',
+      });
+      tap = filter => setShow({ filter });
+      return (
+        <PatientListScreen
+          viewer="doctor"
+          onBack={jest.fn()}
+          onOpenPatient={jest.fn()}
+          show={show}
+        />
+      );
+    }
+    const s = await mount(<FromHome />);
+    await flush();
+    const cards = () =>
+      s.ids(/^patient-\d+$/).map(id => id.replace('patient-', ''));
+    expect(cards()).toEqual(['10']);
+
+    // The doctor moves on: another chip, a search, then "All patients".
+    await s.press('filter-all');
+    await s.type('patient-search', 'rohit');
+    await s.press('patients-mode-all');
+
+    // Back on Home, the same card again.
+    await ReactTestRenderer.act(async () => tap('seen'));
+    await flush();
+    expect(cards()).toEqual(['10']);
+    expect(s.byId('patient-search').props.value).toBe('');
+    expect(s.byId('filter-seen').props.accessibilityState).toEqual({
+      selected: true,
+    });
+  });
 });
 
 describe('old patient records (doctor)', () => {

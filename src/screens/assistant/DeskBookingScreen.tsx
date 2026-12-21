@@ -1,5 +1,6 @@
 // Assistant · Book appointment: pick a doctor (and clinic), a day and a free
-// slot; then the patient's mobile number and name in a popup. A registered
+// slot; then the patient's mobile number and name in a popup (a registered
+// number fills in its patient's name, still editable). A registered
 // patient (same number + name) is booked straight away; a new one is
 // registered with those two details first and sets a password the first time
 // they sign in.
@@ -41,9 +42,9 @@ import {
   getDoctorSlots,
   patientsOnNumber,
   quickBook,
+  type NumberPatient,
   type QuickBooked,
 } from '../../api/deskBooking';
-import type { RegisteredPatient } from '../../api/patients';
 import { getMyProfile, isPatientMe } from '../../api/profile';
 import DatePickerSheet from '../../components/DatePickerSheet';
 import {
@@ -616,9 +617,16 @@ function PatientSheet({
   const [errors, setErrors] = useState<{ mobile?: string; name?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
-  /** Patients this clinic has on the typed number (null: not looked up). */
-  const [onNumber, setOnNumber] = useState<RegisteredPatient[] | null>(null);
+  /** Patients on the typed number, in any clinic (null: not looked up). */
+  const [onNumber, setOnNumber] = useState<NumberPatient[] | null>(null);
   const nameRef = useRef<TextInputInstance>(null);
+  /**
+   * The name as filled in from the number (looked up, or a name chip), not
+   * typed: it belongs to that number. null: the name was typed, or is empty.
+   */
+  const nameFromNumber = useRef<string | null>(null);
+  const latestName = useRef(name);
+  latestName.current = name;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -629,7 +637,18 @@ function PatientSheet({
 
   const fullNumber = /^[6-9]\d{9}$/.test(mobile);
 
-  // A full number: show who is registered on it (a help, so errors are ignored).
+  /** A name from the number; the assistant can still edit it. */
+  const fillName = useCallback((fullName: string) => {
+    nameFromNumber.current = fullName || null;
+    setName(fullName);
+    if (fullName) {
+      setErrors(e => ({ ...e, name: undefined }));
+    }
+  }, []);
+
+  // A full number: who is registered on it (a help, so errors are ignored).
+  // Its patient's name fills in (the account holder first) unless the
+  // assistant has typed one; the chips offer the others on the number.
   useEffect(() => {
     setOnNumber(null);
     if (!fullNumber) {
@@ -638,15 +657,20 @@ function PatientSheet({
     let current = true;
     patientsOnNumber(mobile, doctor.facilityId)
       .then(list => {
-        if (current) {
-          setOnNumber(list);
+        if (!current) {
+          return;
+        }
+        setOnNumber(list);
+        const typed = latestName.current;
+        if (!typed.trim() || typed === nameFromNumber.current) {
+          fillName(list[0]?.fullName ?? '');
         }
       })
       .catch(() => undefined);
     return () => {
       current = false;
     };
-  }, [mobile, fullNumber, doctor.facilityId]);
+  }, [mobile, fullNumber, doctor.facilityId, fillName]);
 
   const match =
     name.trim() && onNumber
@@ -758,7 +782,16 @@ function PatientSheet({
                   style={styles.mobileInput}
                   value={mobile}
                   onChangeText={text => {
-                    setMobile(mobileInput(text));
+                    const next = mobileInput(text);
+                    if (
+                      next !== mobile &&
+                      name &&
+                      name === nameFromNumber.current
+                    ) {
+                      // Filled in from the old number: not this one's patient.
+                      fillName('');
+                    }
+                    setMobile(next);
                     setErrors(e => ({ ...e, mobile: undefined }));
                   }}
                   placeholder="10-digit mobile number"
@@ -783,10 +816,7 @@ function PatientSheet({
                       <Pressable
                         key={p.id}
                         testID={`match-${p.patientCode}`}
-                        onPress={() => {
-                          setName(p.fullName);
-                          setErrors(e => ({ ...e, name: undefined }));
-                        }}
+                        onPress={() => fillName(p.fullName)}
                         style={[styles.matchChip, selected && styles.chipOn]}
                         accessibilityRole="button"
                         accessibilityLabel={`Book for ${p.fullName}`}
@@ -828,7 +858,9 @@ function PatientSheet({
               <View testID="patient-registered" style={styles.note}>
                 <UserCheck size={16} color={colors.successText} />
                 <Text style={[styles.noteText, styles.noteRegistered]}>
-                  {`Registered patient · ${match.patientCode}. Booked straight away.`}
+                  {`Registered patient · ${match.patientCode}${
+                    match.registeredHere ? '' : ' · new to this clinic'
+                  }. Booked straight away.`}
                 </Text>
               </View>
             ) : looksNew ? (

@@ -257,7 +257,10 @@ function VisitCard({
         </View>
         {yourTurn ? (
           <View style={styles.flex}>
-            <Text style={styles.turnLabel}>Please be ready</Text>
+            {/* Already in the room: nothing to get ready for. */}
+            {visit.status !== 'in_consultation' ? (
+              <Text style={styles.turnLabel}>Please be ready</Text>
+            ) : null}
             <Text style={styles.turnValue}>{view.banner.title}</Text>
             <Text style={styles.turnMeta}>{`Go to ${room}`}</Text>
           </View>

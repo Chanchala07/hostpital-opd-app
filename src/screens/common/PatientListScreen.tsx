@@ -52,6 +52,7 @@ import {
   matchesQuery,
   sortPatients,
   toTodayPatients,
+  type PatientFilter,
   type PatientStatus,
   type TodayPatient,
 } from './patientListModel';
@@ -82,6 +83,12 @@ type Props = {
    * With it, cards can be tapped and "All patients" lists the whole clinic.
    */
   onOpenPatient?: (patientId: number) => void;
+  /**
+   * Shows today's list on this filter, e.g. a stat card tapped on the doctor's
+   * home (search cleared). Each new object applies again, so tapping the same
+   * card after changing the chip still works.
+   */
+  show?: { filter: PatientFilter };
 };
 
 type Mode = 'today' | 'all';
@@ -98,10 +105,8 @@ type Registry =
   | { status: 'error' }
   | { status: 'ready'; items: RegisteredPatient[] };
 
-type FilterKey = 'all' | 'queue' | 'not_arrived' | 'seen';
-
 const FILTERS: {
-  key: FilterKey;
+  key: PatientFilter;
   label: string;
   match: (p: TodayPatient) => boolean;
 }[] = [
@@ -111,6 +116,8 @@ const FILTERS: {
     label: 'In queue',
     match: p => p.status === 'in_room' || p.status === 'waiting',
   },
+  // Checked in, not yet called: the doctor's "Waiting" card.
+  { key: 'waiting', label: 'Waiting', match: p => p.status === 'waiting' },
   {
     key: 'not_arrived',
     label: 'Not arrived',
@@ -162,13 +169,14 @@ export default function PatientListScreen({
   // onAddPatient, // + button hidden for now
   onFocus,
   onOpenPatient,
+  show,
 }: Props) {
   const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [mode, setMode] = useState<Mode>('today');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<FilterKey>('all');
+  const [filter, setFilter] = useState<PatientFilter>(show?.filter ?? 'all');
   const [registry, setRegistry] = useState<Registry>({ status: 'idle' });
   /** The patient being checked in (one at a time). */
   const [checkingIn, setCheckingIn] = useState<number | null>(null);
@@ -222,6 +230,16 @@ export default function PatientListScreen({
   useEffect(() => {
     fetchPatients(false);
   }, [fetchPatients]);
+
+  // A stat card on the doctor's home: today's list on its filter, nothing
+  // else narrowing it, so it lists exactly the patients the card counted.
+  useEffect(() => {
+    if (show) {
+      setMode('today');
+      setQuery('');
+      setFilter(show.filter);
+    }
+  }, [show]);
 
   useEffect(() => onFocus?.(refresh), [onFocus, refresh]);
 

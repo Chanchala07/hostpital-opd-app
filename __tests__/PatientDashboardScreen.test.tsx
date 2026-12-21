@@ -129,6 +129,16 @@ test('"Your turn is next" on the home card', async () => {
   );
 });
 
+test('with the doctor: no "Please be ready" on the home card', async () => {
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, { status: 'in_consultation', queueStatus: null }),
+  );
+  const s = await renderHome();
+  const card = s.textIn('visit-card');
+  expect(card).toContain('With the doctor');
+  expect(card).not.toContain('Please be ready');
+});
+
 test('no visit today: offers to book; the rest still shows', async () => {
   api.listMyAppointments.mockResolvedValue([later]);
   const s = await renderHome();

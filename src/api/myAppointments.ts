@@ -22,6 +22,8 @@ export type MyAppointment = {
   doctor: { id: number; fullName: string; opdRoom: string | null };
   facility: { id: number; name: string };
   department: { id: number | null; name: string | null };
+  /** The visit, once the doctor has started it (its prescription photos); null before (an older server leaves it out). */
+  visitId?: number | null;
 };
 
 export type QueueStatus = {
@@ -57,7 +59,8 @@ export type LiveQueue = {
 };
 
 export type StatusStep = {
-  key: 'booked' | 'confirmed' | 'checked_in' | 'in_consultation';
+  /** The server sends the first four; the app adds "completed". */
+  key: 'booked' | 'confirmed' | 'checked_in' | 'in_consultation' | 'completed';
   label: string;
   at: string | null;
   done: boolean;
@@ -88,6 +91,8 @@ export type MyAppointmentDetail = MyAppointment & {
     /** "3:00 PM" */
     opensAtLabel: string;
   } | null;
+  /** When the doctor completed the visit (ISO); null until then. */
+  completedAt?: string | null;
   steps: StatusStep[];
   timeline: TimelineEvent[];
 };

@@ -37,11 +37,14 @@ import { formatDayTime, formatShortDate } from '../../utils/format';
 import { toIsoDate } from './bookingHelpers';
 import LiveQueueCard from './LiveQueueCard';
 import {
+  isPastVisit,
   pickCurrent,
+  progressSteps,
   roomName,
   tokenView,
   type BannerTone,
 } from './myTokenHelpers';
+import VisitPrescription from './VisitPrescription';
 import { appInForeground } from '../../utils/appState';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'TokenStatus'>;
@@ -71,6 +74,8 @@ export default function MyTokenScreen({ navigation, route }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [arriving, setArriving] = useState(false);
+  /** Bumped on every refresh: a past visit looks for its prescription again. */
+  const [reloads, setReloads] = useState(0);
   /** The appointment being tracked (picked once, or passed in). */
   const trackedId = useRef<number | null>(route.params?.appointmentId ?? null);
   const mounted = useRef(true);
@@ -121,6 +126,7 @@ export default function MyTokenScreen({ navigation, route }: Props) {
       const appointment = await fetchCurrent();
       if (mounted.current && appointment) {
         setLoad({ status: 'ready', appointment, updatedAt: Date.now() });
+        setReloads(n => n + 1);
       }
     } catch {
       // Try again on the next poll.
@@ -235,6 +241,8 @@ export default function MyTokenScreen({ navigation, route }: Props) {
     );
 
   const appointment = load.status === 'ready' ? load.appointment : null;
+  /** Seen, cancelled or an earlier day's: its prescription, not a token. */
+  const past = appointment != null && isPastVisit(appointment, today);
 
   return (
     <View style={styles.screen}>
@@ -249,7 +257,9 @@ export default function MyTokenScreen({ navigation, route }: Props) {
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
         <View style={styles.flex}>
-          <Text style={styles.title}>My token</Text>
+          <Text style={styles.title} testID="token-title">
+            {past ? 'Past appointment' : 'My token'}
+          </Text>
           {appointment ? (
             <Text style={styles.subtitle}>
               {`${formatShortDate(dateOf(appointment.opdDate))} · ${
@@ -306,7 +316,9 @@ export default function MyTokenScreen({ navigation, route }: Props) {
           </Pressable>
           <Pressable
             testID="see-past"
-            onPress={() => navigation.replace('MyAppointments', { tab: 'past' })}
+            onPress={() =>
+              navigation.replace('MyAppointments', { tab: 'past' })
+            }
             hitSlop={8}
             style={styles.secondaryLink}
             accessibilityRole="button"
@@ -340,68 +352,76 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             ) : null}
           </Banner>
 
-          {/* Token card */}
-          <View style={styles.tokenCard}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.statusLabel} testID="token-headline">
-                {view.headline}
+          {/* Token card; a past visit shows its prescription instead */}
+          {past ? (
+            <VisitPrescription
+              appointment={appointment}
+              reloadKey={reloads}
+              onBook={() => navigation.navigate('BookAppointment')}
+            />
+          ) : (
+            <View style={styles.tokenCard}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.statusLabel} testID="token-headline">
+                  {view.headline}
+                </Text>
+                {view.live ? (
+                  <View style={styles.updatedPill}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.updatedText}>
+                      {updatedLabel(now.getTime(), load.updatedAt)}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.yourTokenLabel}>YOUR TOKEN</Text>
+              <Text style={styles.tokenValue} testID="token-value">
+                {appointment.token?.label ?? '—'}
               </Text>
-              {view.live ? (
-                <View style={styles.updatedPill}>
-                  <View style={styles.liveDot} />
-                  <Text style={styles.updatedText}>
-                    {updatedLabel(now.getTime(), load.updatedAt)}
+              {/* The time they booked (Est. time below can drift from it) */}
+              {view.bookedTime ? (
+                <View style={styles.bookedPill}>
+                  <Clock size={14} color={colors.white} strokeWidth={2.5} />
+                  <Text style={styles.bookedText} testID="booked-time">
+                    {`Booked for ${view.bookedTime}${
+                      view.movedTo ? ` · moved to ${view.movedTo}` : ''
+                    }`}
                   </Text>
                 </View>
               ) : null}
-            </View>
-            <Text style={styles.yourTokenLabel}>YOUR TOKEN</Text>
-            <Text style={styles.tokenValue} testID="token-value">
-              {appointment.token?.label ?? '—'}
-            </Text>
-            {/* The time they booked (Est. time below can drift from it) */}
-            {view.bookedTime ? (
-              <View style={styles.bookedPill}>
-                <Clock size={14} color={colors.white} strokeWidth={2.5} />
-                <Text style={styles.bookedText} testID="booked-time">
-                  {`Booked for ${view.bookedTime}${
-                    view.movedTo ? ` · moved to ${view.movedTo}` : ''
-                  }`}
-                </Text>
+              <View style={styles.statsBox}>
+                <TokenStat
+                  label="Est. time"
+                  value={view.estimatedTime}
+                  valueID="stat-eta"
+                />
+                <View style={styles.statDivider} />
+                <TokenStat
+                  label="Ahead"
+                  value={view.ahead}
+                  valueID="stat-ahead"
+                />
+                <View style={styles.statDivider} />
+                <TokenStat
+                  label="Position"
+                  value={view.position}
+                  valueID="stat-position"
+                />
               </View>
-            ) : null}
-            <View style={styles.statsBox}>
-              <TokenStat
-                label="Est. time"
-                value={view.estimatedTime}
-                valueID="stat-eta"
-              />
-              <View style={styles.statDivider} />
-              <TokenStat
-                label="Ahead"
-                value={view.ahead}
-                valueID="stat-ahead"
-              />
-              <View style={styles.statDivider} />
-              <TokenStat
-                label="Position"
-                value={view.position}
-                valueID="stat-position"
-              />
+              <Text style={styles.tokenFooter}>
+                {[
+                  appointment.doctor.fullName,
+                  appointment.doctor.opdRoom,
+                  appointment.facility.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
             </View>
-            <Text style={styles.tokenFooter}>
-              {[
-                appointment.doctor.fullName,
-                appointment.doctor.opdRoom,
-                appointment.facility.name,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
-          </View>
+          )}
 
           {/* I've arrived: the patient checks themself in at the clinic */}
-          {appointment.selfCheckIn ? (
+          {!past && appointment.selfCheckIn ? (
             <View style={styles.arriveBox}>
               <Pressable
                 testID="i-have-arrived"
@@ -448,7 +468,7 @@ export default function MyTokenScreen({ navigation, route }: Props) {
           ) : null}
 
           {/* Place in the queue: the live queue today, else the slot */}
-          {appointment.liveQueue?.rows.length ? (
+          {past ? null : appointment.liveQueue?.rows.length ? (
             <LiveQueueCard
               queue={appointment.liveQueue}
               room={roomName(appointment.doctor.opdRoom)}
@@ -478,10 +498,10 @@ export default function MyTokenScreen({ navigation, route }: Props) {
             <Text style={[styles.cardTitle, styles.cardHeader]}>
               Visit progress
             </Text>
-            <Steps steps={appointment.steps} />
+            <Steps steps={progressSteps(appointment)} />
           </View>
 
-          {view.canCancel ? (
+          {!past && view.canCancel ? (
             <Pressable
               testID="cancel-appointment"
               disabled={cancelling}
@@ -514,6 +534,7 @@ const STEP_HINTS: Record<StatusStep['key'], string> = {
   confirmed: 'Waiting for the clinic',
   checked_in: 'Check in when you arrive',
   in_consultation: 'When the doctor calls you in',
+  completed: 'When the doctor finishes your visit',
 };
 
 function Steps({ steps }: { steps: StatusStep[] }) {
@@ -569,8 +590,10 @@ function Steps({ steps }: { steps: StatusStep[] }) {
                   state === 'upcoming' && styles.stepDetailUpcoming,
                 ]}
               >
-                {step.done && step.at
-                  ? formatDayTime(new Date(step.at))
+                {step.done
+                  ? step.at
+                    ? formatDayTime(new Date(step.at))
+                    : 'Done' // finished, but no time saved for it
                   : STEP_HINTS[step.key]}
               </Text>
             </View>

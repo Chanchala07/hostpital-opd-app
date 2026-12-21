@@ -18,11 +18,20 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
+  Baby,
+  Bone,
   Building2,
   CalendarCheck,
   CalendarDays,
   ChevronRight,
+  Ear,
   SearchX,
+  Sparkles,
+  Stethoscope,
+  Thermometer,
+  Venus,
+  X,
+  type LucideIcon,
 } from 'lucide-react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
@@ -63,7 +72,9 @@ import {
   dayCaption,
   departmentIdOf,
   departmentsOf,
+  findDoctors,
   freeSlots,
+  HEALTH_PROBLEMS,
   isBookable,
   keepDayIndex,
   keepSlot,
@@ -71,7 +82,6 @@ import {
   nextOpdDates,
   periodOf,
   PERIOD_LABELS,
-  searchDoctors,
   sessionsLabel,
   SLOTS_COLLAPSED,
   slotsByPeriod,
@@ -80,6 +90,7 @@ import {
   type ClinicDoctors,
   type DayPeriod,
   type DoctorMatch,
+  type HealthProblem,
 } from './bookingHelpers';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookAppointment'>;
@@ -141,8 +152,10 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   /** Pull to refresh failed: the last loaded options stay on screen. */
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  /** The search box: doctor or clinic name. */
+  /** The search box: doctor or clinic name, or a problem ("skin"). */
   const [query, setQuery] = useState('');
+  /** A problem picked under the search box: its doctors are listed. */
+  const [problemId, setProblemId] = useState<string | null>(null);
   /** Every clinic's doctors, loaded when a search starts. */
   const [directory, setDirectory] = useState<Load<ClinicDoctors[]> | null>(
     null,
@@ -306,7 +319,9 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     }
   }, []);
 
-  const searching = query.trim().length > 0;
+  const problem = HEALTH_PROBLEMS.find(p => p.id === problemId) ?? null;
+  /** Results show instead of the form: something typed, or a problem picked. */
+  const searching = query.trim().length > 0 || problem != null;
   const allClinics =
     account.status === 'ready' ? account.data.facilities : null;
   useEffect(() => {
@@ -319,8 +334,12 @@ export default function BookAppointmentScreen({ navigation }: Props) {
    * A doctor from the search: their clinic and department are chosen and
    * their free slots load, as if picked from the lists below.
    */
-  const pickFromSearch = ({ facility: clinic, doctor: picked }: DoctorMatch) => {
+  const pickFromSearch = ({
+    facility: clinic,
+    doctor: picked,
+  }: DoctorMatch) => {
     setQuery('');
+    setProblemId(null);
     Keyboard.dismiss();
     setError(null);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -347,6 +366,13 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     setDateIndex(null);
     setSlot(null);
     showDoctors(list ?? [picked], clinic.id, picked.id);
+  };
+
+  /** A problem chip: lists the doctors who treat it (again: back to the form). */
+  const selectProblem = (id: string | null) => {
+    setProblemId(id);
+    Keyboard.dismiss();
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   // Derived selection
@@ -697,14 +723,17 @@ export default function BookAppointmentScreen({ navigation }: Props) {
             </Text>
           </View>
         </View>
-        {/* Search: any doctor, at any clinic */}
+        {/* Search: any doctor, at any clinic; or by problem */}
         {canBook ? (
-          <SearchBox
-            testID="booking-search"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search doctor or clinic name"
-          />
+          <>
+            <SearchBox
+              testID="booking-search"
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search doctor, clinic or problem"
+            />
+            <ProblemChips value={problemId} onSelect={selectProblem} />
+          </>
         ) : null}
       </View>
 
@@ -748,6 +777,7 @@ export default function BookAppointmentScreen({ navigation }: Props) {
           ) : searching ? (
             <SearchResults
               query={query}
+              problem={problem}
               directory={directory}
               selected={{ facilityId, doctorId }}
               onPick={pickFromSearch}
@@ -1008,8 +1038,8 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                     </View>
                     <Text style={styles.previewNote}>
                       Your token number is shown once the booking is confirmed.
-                      When you reach the clinic, tap &quot;I've arrived&quot; in My
-                      token, or check in at the OPD desk.
+                      When you reach the clinic, tap &quot;I've arrived&quot; in
+                      My token, or check in at the OPD desk.
                     </Text>
                   </View>
                 </View>
@@ -1133,7 +1163,9 @@ function CalendarTile({
       accessibilityRole="button"
       accessibilityLabel={
         entry
-          ? `${formatShortDate(entry.date)}, from the calendar. Pick another date`
+          ? `${formatShortDate(
+              entry.date,
+            )}, from the calendar. Pick another date`
           : 'Pick another date'
       }
       accessibilityState={{ selected, busy }}
@@ -1256,18 +1288,91 @@ function ChipSection({
   );
 }
 
+/** A problem chip's icon. */
+const PROBLEM_ICONS: Record<string, LucideIcon> = {
+  fever: Thermometer,
+  skin: Sparkles,
+  bones: Bone,
+  ent: Ear,
+  child: Baby,
+  women: Venus,
+};
+
+/**
+ * "Find by problem" under the search box: tapping one lists the doctors who
+ * treat it; tapping it again (✕) goes back to the form.
+ */
+function ProblemChips({
+  value,
+  onSelect,
+}: {
+  value: string | null;
+  onSelect: (id: string | null) => void;
+}) {
+  return (
+    <ScrollView
+      testID="problem-chips"
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      // A tap while typing picks the chip (doesn't just close the keyboard).
+      keyboardShouldPersistTaps="handled"
+      style={styles.bleed}
+      contentContainerStyle={styles.problemRow}
+    >
+      {HEALTH_PROBLEMS.map(p => {
+        const selected = p.id === value;
+        const Icon = PROBLEM_ICONS[p.id] ?? Stethoscope;
+        return (
+          <Pressable
+            key={p.id}
+            testID={`problem-${p.id}`}
+            onPress={() => onSelect(selected ? null : p.id)}
+            style={({ pressed }) => [
+              styles.problemChip,
+              selected && styles.problemChipSelected,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            accessibilityHint={
+              selected
+                ? 'Closes the list'
+                : `Lists the doctors for ${p.label.toLowerCase()}`
+            }
+          >
+            <Icon size={15} color={colors.primary} />
+            <Text
+              style={[
+                styles.problemChipText,
+                selected && styles.problemChipTextSelected,
+              ]}
+            >
+              {p.label}
+            </Text>
+            {selected ? <X size={14} color={colors.primary} /> : null}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
 /**
  * What the search found: doctors by name, then the doctors of clinics by
- * that name. Tapping one picks that doctor at that clinic.
+ * that name, then the doctors for a problem it names. With a problem picked,
+ * only the doctors who treat it. Tapping one picks that doctor at that clinic.
  */
 function SearchResults({
   query,
+  problem,
   directory,
   selected,
   onPick,
   onRetry,
 }: {
   query: string;
+  /** The problem chip picked, if any. */
+  problem: HealthProblem | null;
   directory: Load<ClinicDoctors[]> | null;
   /** The doctor chosen below, marked in the results. */
   selected: { facilityId: number | null; doctorId: number | null };
@@ -1286,26 +1391,36 @@ function SearchResults({
       />
     );
   }
-  const matches = searchDoctors(directory.data, query);
+  const matches = findDoctors(directory.data, query, problem);
+  const typed = query.trim();
   if (matches.length === 0) {
     return (
       <View testID="search-empty" style={styles.searchEmpty}>
         <SearchX size={32} color={colors.placeholder} />
         <Text style={styles.searchEmptyTitle}>
-          {`No doctor or clinic matches “${query.trim()}”`}
+          {problem == null
+            ? `No doctor or clinic matches “${typed}”`
+            : typed
+            ? `No doctor matches “${typed}” for ${problem.label.toLowerCase()}`
+            : `No doctors for ${problem.label.toLowerCase()} yet`}
         </Text>
         <Text style={styles.searchEmptyText}>
-          Check the spelling, or try part of the name.
+          {problem == null
+            ? 'Check the spelling, or try part of the name.'
+            : 'Try another problem, or search by doctor or clinic name.'}
         </Text>
       </View>
     );
   }
+  const count = `${matches.length} ${
+    matches.length === 1 ? 'doctor' : 'doctors'
+  }`;
   return (
     <View testID="search-results">
       <Text style={styles.sectionLabel} testID="search-count">
-        {`${matches.length} ${
-          matches.length === 1 ? 'doctor' : 'doctors'
-        } found`}
+        {problem == null
+          ? `${count} found`
+          : `${count} for ${problem.label.toLowerCase()}`}
       </Text>
       {matches.map((m, i) => (
         <DoctorCard
@@ -1577,6 +1692,26 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+
+  // Find by problem
+  problemRow: { paddingHorizontal: 16, gap: 8 },
+  problemChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  problemChipSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  problemChipText: { fontSize: 13, fontWeight: '500', color: colors.text },
+  problemChipTextSelected: { color: colors.primary, fontWeight: '700' },
   title: { fontSize: 20, fontWeight: '700', color: colors.navy },
   subtitle: { marginTop: 1, fontSize: 13, color: colors.muted },
 
