@@ -192,3 +192,21 @@ export async function logout(): Promise<void> {
     await revoke(current.refreshToken);
   }
 }
+
+/** New passwords: the rule of sign-up and the staff forms. */
+export const RESET_PASSWORD_MIN = 5;
+export const RESET_PASSWORD_MAX = 16;
+
+/**
+ * "Forgot password": the mobile number and a new password set it straight
+ * away (POST /auth/reset-password), for every account that signs in with a
+ * mobile number. No code or link: the server can't send SMS or email yet.
+ * The server signs the account out everywhere and sends it a "Password
+ * changed" notification. Throws 404 ACCOUNT_NOT_FOUND for an unknown number.
+ */
+export const resetPassword = (mobile: string, password: string) =>
+  apiRequest<null | undefined>('/auth/reset-password', {
+    method: 'POST',
+    body: { phone: mobile, password },
+    auth: false,
+  });

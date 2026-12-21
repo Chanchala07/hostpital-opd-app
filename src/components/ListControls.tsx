@@ -1,6 +1,6 @@
 // Search box, filter chips and tags shared by list screens (Patients, Tokens).
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -8,6 +8,7 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { Search, X } from 'lucide-react-native';
 import { colors } from '../theme/colors';
@@ -53,7 +54,9 @@ export function SearchBox({
 
 /**
  * Horizontally scrolling chips with counts. Bleeds into the parent's
- * horizontal padding (`inset`) so chips can scroll edge to edge.
+ * horizontal padding (`inset`) so chips can scroll edge to edge. The selected
+ * chip is scrolled into view (on a narrow phone, or when it was picked on
+ * another screen, e.g. a stat card on the doctor's home).
  */
 export function FilterChips<K extends string>({
   options,
@@ -66,12 +69,45 @@ export function FilterChips<K extends string>({
   onChange: (key: K) => void;
   inset?: number;
 }) {
+  const scroll = useRef<ScrollViewInstance>(null);
+  /** Each chip's place in the row, and the part of the row on screen. */
+  const chips = useRef(new Map<string, { x: number; width: number }>());
+  const view = useRef({ offset: 0, width: 0 });
+
+  /** Scrolls just enough to show the selected chip whole. */
+  const reveal = () => {
+    const chip = chips.current.get(value);
+    const { offset, width } = view.current;
+    if (!chip || !width) {
+      return;
+    }
+    const left = chip.x - inset;
+    const right = chip.x + chip.width + inset;
+    if (left < offset) {
+      scroll.current?.scrollTo({ x: Math.max(0, left), animated: true });
+    } else if (right > offset + width) {
+      scroll.current?.scrollTo({ x: right - width, animated: true });
+    }
+  };
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  useEffect(() => revealRef.current(), [value]);
+
   return (
     <ScrollView
+      ref={scroll}
       horizontal
       showsHorizontalScrollIndicator={false}
       style={{ marginHorizontal: -inset }}
       contentContainerStyle={[styles.chipRow, { paddingHorizontal: inset }]}
+      onLayout={e => {
+        view.current.width = e.nativeEvent.layout.width;
+        reveal();
+      }}
+      onScroll={e => {
+        view.current.offset = e.nativeEvent.contentOffset.x;
+      }}
+      scrollEventThrottle={16}
     >
       {options.map(option => {
         const selected = option.key === value;
@@ -79,6 +115,13 @@ export function FilterChips<K extends string>({
           <Pressable
             key={option.key}
             testID={`filter-${option.key}`}
+            onLayout={e => {
+              const { x, width } = e.nativeEvent.layout;
+              chips.current.set(option.key, { x, width });
+              if (selected) {
+                reveal();
+              }
+            }}
             onPress={() => onChange(option.key)}
             style={[styles.chip, selected && styles.chipOn]}
             accessibilityRole="button"

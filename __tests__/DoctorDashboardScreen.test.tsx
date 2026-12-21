@@ -145,7 +145,7 @@ test('a failed check-in says why and keeps the button', async () => {
   alert.mockRestore();
 });
 
-test('finishing a visit needs a diagnosis, then completes and calls next', async () => {
+test('finishing a visit: the diagnosis is optional; completes and calls next', async () => {
   api.getVisitId.mockResolvedValue(77);
   api.completeVisit.mockResolvedValue({
     data: { calledNext: null, callNextError: null },
@@ -160,17 +160,23 @@ test('finishing a visit needs a diagnosis, then completes and calls next', async
   });
 
   await s.press('visit-complete');
+  expect(s.byId('diagnosis-input').props.placeholder).toBe(
+    'Diagnosis (optional), e.g. Viral fever',
+  );
+  // One letter is too short for the server…
+  await s.type('diagnosis-input', 'x');
   await s.press('complete-call-next');
-  expect(s.textIn('diagnosis-error')).toBe('Enter a diagnosis.');
+  expect(s.textIn('diagnosis-error')).toBe(
+    'Enter at least 2 characters, or leave it blank.',
+  );
   expect(api.completeVisit).not.toHaveBeenCalled();
 
-  await s.type('diagnosis-input', 'Tension headache');
+  // …but blank is fine: no diagnosis is sent.
+  await s.type('diagnosis-input', '  ');
+  expect(s.exists('diagnosis-error')).toBe(false);
   await s.press('complete-call-next');
   expect(api.getVisitId).toHaveBeenCalledWith(11);
-  expect(api.completeVisit).toHaveBeenCalledWith(77, {
-    diagnosis: 'Tension headache',
-    callNext: true,
-  });
+  expect(api.completeVisit).toHaveBeenCalledWith(77, { callNext: true });
   // Next patient already called: stays on the dashboard.
   expect(s.navigate).not.toHaveBeenCalledWith('VisitDone', expect.anything());
 });
@@ -326,4 +332,30 @@ test('"Full history" opens the record of the patient in the room', async () => {
   await s.press('open-record');
   // A-11 Rohit Kulkarni is in the room (patient 111).
   expect(s.navigate).toHaveBeenCalledWith('PatientRecord', { patientId: 111 });
+});
+
+test("each stat card opens today's patients with that status", async () => {
+  const s = await renderHome();
+  // Same look and counts as before (Today 6 · Waiting 1 · Seen 1 · Not arrived 3).
+  expect(s.textIn('stat-today')).toBe('Today\n6\nappointments');
+  expect(s.textIn('stat-waiting')).toBe('Waiting\n1\nchecked in');
+  expect(s.textIn('stat-seen')).toMatch(/^Seen\n1\nabout \d+ min each$/);
+  expect(s.textIn('stat-not-arrived')).toMatch(/^Not arrived\n3\n/);
+
+  for (const [card, filter] of [
+    ['stat-today', 'all'],
+    ['stat-waiting', 'waiting'],
+    ['stat-seen', 'seen'],
+    ['stat-not-arrived', 'not_arrived'],
+  ]) {
+    await s.press(card);
+    expect(s.navigate).toHaveBeenLastCalledWith('Patients', { filter });
+  }
+  expect(
+    s.renderer.root.findAllByProps({
+      testID: 'stat-waiting',
+      accessibilityRole: 'button',
+      accessibilityLabel: 'Waiting: 1, checked in',
+    }),
+  ).not.toHaveLength(0);
 });

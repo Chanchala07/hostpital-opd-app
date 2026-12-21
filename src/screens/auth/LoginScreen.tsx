@@ -48,7 +48,8 @@ type Props = {
     mobile: string,
     password: string,
   ) => Promise<void> | void;
-  onForgotPassword: () => void;
+  /** Gets the number typed so far (if a full one), to fill in there. */
+  onForgotPassword: (mobile?: string) => void;
   onSignInWithOtp: () => void;
   /** "New patient? Create account" */
   onCreateAccount: () => void;
@@ -411,7 +412,7 @@ export default function LoginScreen({
                 <Text style={styles.label}>Password</Text>
                 <Pressable
                   testID="forgot-password"
-                  onPress={onForgotPassword}
+                  onPress={() => onForgotPassword(toMobile(phone) ?? undefined)}
                   hitSlop={8}
                   accessibilityRole="link"
                 >

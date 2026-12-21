@@ -154,7 +154,11 @@ test('the eye shows and hides the password', async () => {
 test('"Forgot password?" and "Sign in with OTP"', async () => {
   const { byId, act, onForgotPassword, onSignInWithOtp } = await renderLogin();
   await act(() => byId('forgot-password').props.onPress());
-  expect(onForgotPassword).toHaveBeenCalledTimes(1);
+  expect(onForgotPassword).toHaveBeenLastCalledWith(undefined);
+  // A full number typed already goes along, to be filled in there.
+  await act(() => byId('mobile-input').props.onChangeText('98765 43210'));
+  await act(() => byId('forgot-password').props.onPress());
+  expect(onForgotPassword).toHaveBeenLastCalledWith('9876543210');
   await act(() => byId('otp-button').props.onPress());
   expect(onSignInWithOtp).toHaveBeenCalledTimes(1);
 });

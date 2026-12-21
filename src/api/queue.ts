@@ -185,10 +185,13 @@ export type CompletedVisit = {
   callNextError: string | null;
 };
 
-/** Doctor: closes the visit (diagnosis required) and can call the next one. */
+/**
+ * Doctor: closes the visit and can call the next one. The diagnosis is
+ * optional: left out when the doctor didn't write one.
+ */
 export const completeVisit = (
   visitId: number,
-  input: { diagnosis: string; callNext: boolean },
+  input: { diagnosis?: string; callNext: boolean },
 ) => post<CompletedVisit>(`/visits/${visitId}/complete`, input);
 
 /** "Visit completed": a closed visit (part of the server's summary). */

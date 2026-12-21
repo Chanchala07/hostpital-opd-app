@@ -3,6 +3,7 @@
 import type {
   MyAppointment,
   MyAppointmentDetail,
+  StatusStep,
 } from '../../api/myAppointments';
 import { formatSlotTime } from '../../utils/format';
 
@@ -25,6 +26,13 @@ export function pickCurrent(
   );
 }
 
+/**
+ * A past appointment, as on the "Past" tab: closed (seen, cancelled, missed),
+ * or an earlier day's that was never closed.
+ */
+export const isPastVisit = (a: MyAppointment, todayIso: string) =>
+  !([...IN_QUEUE, ...OPEN].includes(a.status) && a.opdDate >= todayIso);
+
 export type BannerTone = 'success' | 'info' | 'warning' | 'danger';
 
 export type TokenView = {
@@ -44,6 +52,33 @@ export type TokenView = {
   /** The screen keeps refreshing while this is true. */
   live: boolean;
 };
+
+/**
+ * "Visit progress": the server's steps (Booked → Confirmed → Checked in → In
+ * consultation), then "Visit completed", which the server doesn't send. Its
+ * time is the appointment's completedAt, else the "completed" timeline event.
+ * A completed visit went through every step before it, even one the server
+ * has no time for (e.g. completed without "Start consultation").
+ */
+export function progressSteps(a: MyAppointmentDetail): StatusStep[] {
+  if (a.steps.some(s => s.key === 'completed')) {
+    return a.steps; // a newer server sends it itself
+  }
+  if (a.status !== 'completed') {
+    return [
+      ...a.steps,
+      { key: 'completed', label: 'Visit completed', at: null, done: false },
+    ];
+  }
+  const at =
+    a.completedAt ??
+    [...a.timeline].reverse().find(e => e.event === 'completed')?.at ??
+    null;
+  return [
+    ...a.steps.map(s => (s.done ? s : { ...s, done: true })),
+    { key: 'completed', label: 'Visit completed', at, done: true },
+  ];
+}
 
 /** "Room 103", whether the room is saved as "103" or "Room 103". */
 export const roomName = (opdRoom: string | null) =>

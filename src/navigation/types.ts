@@ -1,9 +1,12 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { PatientFilter } from '../screens/common/patientListModel';
 
 export type RootStackParamList = {
   Login: undefined;
   /** Signed out: a new patient creates their account (one step). */
   CreateAccount: undefined;
+  /** Signed out: send a link to set a new password (number from Login). */
+  ForgotPassword: { mobile?: string } | undefined;
   DoctorApp: NavigatorScreenParams<DoctorTabParamList> | undefined;
   PatientApp: undefined;
   AssistantApp: NavigatorScreenParams<AssistantTabParamList> | undefined;
@@ -29,11 +32,14 @@ export type RootStackParamList = {
   VisitDone: { visitId: number };
   /** Doctor only: one patient's history (prescriptions, visits, reports). */
   PatientRecord: { patientId: number };
+  /** Doctor only: one visit from the record's Visits tab, the whole day. */
+  VisitDetail: { patientId: number; visitId: number; patientName?: string };
 };
 
 export type DoctorTabParamList = {
   Home: undefined;
-  Patients: undefined;
+  /** Today's patients; `filter` = a stat card tapped on Home (each tap applies it again). */
+  Patients: { filter: PatientFilter } | undefined;
   Schedule: undefined;
   Profile: undefined;
 };

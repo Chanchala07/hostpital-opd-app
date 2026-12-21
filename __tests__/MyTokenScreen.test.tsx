@@ -6,8 +6,11 @@ import React from 'react';
 import { Alert } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import * as myApi from '../src/api/myAppointments';
+import * as rxApi from '../src/api/myPrescriptions';
+import * as photosApi from '../src/api/myVisitPhotos';
 import MyTokenScreen from '../src/screens/patient/MyTokenScreen';
 import { NOW, myAppointment, myDetail } from '../test-utils/fixtures';
+import { myRxDetail } from '../test-utils/prescriptions';
 import { flush, mount, pinDate, unmountAll } from '../test-utils/render';
 
 jest.mock('../src/api/myAppointments', () => ({
@@ -17,10 +20,26 @@ jest.mock('../src/api/myAppointments', () => ({
   checkInMyAppointment: jest.fn(),
 }));
 
+jest.mock('../src/api/myPrescriptions', () => ({
+  findPrescriptionOf: jest.fn(),
+}));
+
 const api = myApi as unknown as Record<string, jest.Mock>;
+jest.mock('../src/api/myVisitPhotos', () => ({
+  listMyVisitPhotos: jest.fn(),
+  uploadMyVisitPhoto: jest.fn(),
+  deleteMyVisitPhoto: jest.fn(),
+}));
+
+const findRx = rxApi.findPrescriptionOf as jest.Mock;
+const listPhotos = photosApi.listMyVisitPhotos as jest.Mock;
 
 beforeEach(() => {
   pinDate(NOW);
+  findRx.mockReset().mockResolvedValue(null);
+  listPhotos
+    .mockReset()
+    .mockResolvedValue({ maxPhotos: 3, canAdd: true, photos: [] });
   api.listMyAppointments
     .mockReset()
     .mockResolvedValue([
@@ -39,7 +58,11 @@ afterEach(async () => {
 });
 
 function renderToken(params?: { appointmentId?: number }) {
-  const navigation = { goBack: jest.fn(), replace: jest.fn() };
+  const navigation = {
+    goBack: jest.fn(),
+    replace: jest.fn(),
+    navigate: jest.fn(),
+  };
   return mount(
     <MyTokenScreen
       navigation={navigation as never}
@@ -64,10 +87,37 @@ test("tracks today's appointment: token, estimate, people ahead, progress", asyn
     'Dr. Sarah Johnson · Room 103 · Sunrise Clinic',
   );
   expect(s.allText()).toContain('Wed, 18 Nov · APT-20261118-013');
-  expect(s.textIn('step-checked_in')).toContain(
-    'Check in when you arrive',
-  );
+  expect(s.textIn('step-checked_in')).toContain('Check in when you arrive');
   expect(s.exists('cancel-appointment')).toBe(true);
+});
+
+test('Visit progress ends with "Visit completed"', async () => {
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, { status: 'in_consultation' }),
+  );
+  const s = await renderToken({ appointmentId: 13 });
+  expect(s.ids(/^step-/)).toEqual([
+    'step-booked',
+    'step-confirmed',
+    'step-checked_in',
+    'step-in_consultation',
+    'step-completed',
+  ]);
+  expect(s.textIn('step-completed')).toBe(
+    'Visit completed\nWhen the doctor finishes your visit',
+  );
+
+  // Done: ticked, with the time it ended (local time).
+  const ended = new Date(2026, 10, 18, 11, 20).toISOString();
+  api.getMyAppointment.mockResolvedValue(
+    myDetail(13, { status: 'completed', completedAt: ended }),
+  );
+  const done = await renderToken({ appointmentId: 13 });
+  expect(done.textIn('step-completed')).toBe(
+    'Visit completed\n18 Nov, 11:20 AM',
+  );
+  // Checked in with no time saved still reads as done.
+  expect(done.textIn('step-checked_in')).toBe('Checked in\nDone');
 });
 
 test('opens a given appointment without searching the list', async () => {
@@ -287,6 +337,160 @@ test('cancel asks first, then shows the cancelled appointment', async () => {
   expect(api.cancelMyAppointment).toHaveBeenCalledWith(13);
   expect(s.textIn('token-banner')).toContain('Appointment cancelled');
   expect(s.exists('cancel-appointment')).toBe(false);
+});
+
+describe('a past appointment shows its prescription, not the token card', () => {
+  /** Seen two days ago (16 Nov), token A-12. */
+  const seen = (over: Partial<ReturnType<typeof myDetail>> = {}) =>
+    myDetail(41, {
+      opdDate: '2026-11-16',
+      token: { number: 12, label: 'A-12' },
+      status: 'completed',
+      statusLabel: 'Completed',
+      queueStatus: null,
+      completedAt: new Date(2026, 10, 16, 11, 20).toISOString(),
+      ...over,
+    });
+
+  test("the visit's prescription in place of the token card", async () => {
+    api.getMyAppointment.mockResolvedValue(seen());
+    findRx.mockResolvedValue(myRxDetail());
+    const s = await renderToken({ appointmentId: 41 });
+
+    expect(findRx).toHaveBeenCalledWith({
+      patientId: 113,
+      doctorId: 2,
+      facilityId: 1,
+      date: '2026-11-16',
+      token: 'A-12',
+    });
+    expect(s.textIn('token-title')).toBe('Past appointment');
+    // No blue token card, no queue, nothing to check in or cancel.
+    for (const id of [
+      'token-value',
+      'token-headline',
+      'stat-eta',
+      'booked-time',
+      'queue-note',
+      'live-queue',
+      'i-have-arrived',
+      'cancel-appointment',
+    ]) {
+      expect(s.exists(id)).toBe(false);
+    }
+
+    const rx = s.textIn('visit-prescription');
+    expect(rx).toMatch(/^Prescription\nRX-3502\n/);
+    expect(s.textIn('rx-visit')).toContain(
+      'Sunrise Clinic, Kothrud · Token A-12',
+    );
+    expect(s.textIn('rx-visit')).toMatch(/Diagnosis\nViral fever/);
+    expect(rx).toContain('Medicines (3)');
+    expect(s.textIn('medicine-0')).toContain('Paracetamol 650 mg');
+    expect(s.textIn('rx-advice')).toContain('Fluids, rest 3 days');
+
+    // Still says how the visit went.
+    expect(s.textIn('token-banner')).toContain('Visit complete');
+    expect(s.textIn('step-completed')).toBe(
+      'Visit completed\n16 Nov, 11:20 AM',
+    );
+
+    // The follow-up can be booked from here.
+    await s.press('book-follow-up');
+    expect(s.navigation.navigate).toHaveBeenCalledWith('BookAppointment');
+  });
+
+  test('seen, but nothing prescribed: the doctor and clinic, and says so', async () => {
+    api.getMyAppointment.mockResolvedValue(seen());
+    const s = await renderToken({ appointmentId: 41 });
+    expect(s.exists('visit-prescription')).toBe(false);
+    expect(s.exists('token-value')).toBe(false);
+    expect(s.textIn('visit-card')).toBe(
+      'SJ\nDr. Sarah Johnson\nGeneral Medicine · Sunrise Clinic\nBooked for 10:30 AM · Token A-12\nNo medicines were prescribed at this visit.',
+    );
+  });
+
+  test('seen, nothing prescribed: the paper prescription can be photographed', async () => {
+    api.getMyAppointment.mockResolvedValue(seen({ visitId: 70 }));
+    const s = await renderToken({ appointmentId: 41 });
+    expect(s.textIn('visit-rx-status')).toBe(
+      'No medicines were prescribed at this visit.',
+    );
+    expect(listPhotos).toHaveBeenCalledWith(70);
+    expect(s.exists('rx-photo-add')).toBe(true);
+    expect(s.textIn('rx-photos-empty')).toContain('No photos yet.');
+  });
+
+  test('not seen (no visit): no photos to add', async () => {
+    api.getMyAppointment.mockResolvedValue(
+      seen({ status: 'cancelled', statusLabel: 'Cancelled', visitId: null }),
+    );
+    const s = await renderToken({ appointmentId: 41 });
+    expect(s.exists('rx-photos')).toBe(false);
+    expect(listPhotos).not.toHaveBeenCalled();
+  });
+
+  test('cancelled: no prescription to look for', async () => {
+    api.getMyAppointment.mockResolvedValue(
+      seen({
+        status: 'cancelled',
+        statusLabel: 'Cancelled',
+        completedAt: null,
+      }),
+    );
+    const s = await renderToken({ appointmentId: 41 });
+    expect(findRx).not.toHaveBeenCalled();
+    expect(s.exists('token-value')).toBe(false);
+    expect(s.textIn('token-banner')).toContain('Appointment cancelled');
+    expect(s.textIn('visit-rx-status')).toBe(
+      'No prescription for this appointment.',
+    );
+  });
+
+  test('an earlier day, never closed: past too (no token card, no cancel)', async () => {
+    api.getMyAppointment.mockResolvedValue(
+      myDetail(42, { opdDate: '2026-11-10' }),
+    );
+    const s = await renderToken({ appointmentId: 42 });
+    expect(s.textIn('token-title')).toBe('Past appointment');
+    expect(s.exists('token-value')).toBe(false);
+    expect(s.exists('cancel-appointment')).toBe(false);
+    expect(findRx).not.toHaveBeenCalled();
+  });
+
+  test("today's visit is still the token card", async () => {
+    const s = await renderToken();
+    expect(s.textIn('token-title')).toBe('My token');
+    expect(s.textIn('token-value')).toBe('A-13');
+    expect(s.exists('visit-card')).toBe(false);
+    expect(findRx).not.toHaveBeenCalled();
+  });
+
+  test('loading fails: says so, and "Try again" finds it', async () => {
+    const { ApiError } = jest.requireActual('../src/api/client');
+    api.getMyAppointment.mockResolvedValue(seen());
+    findRx.mockRejectedValueOnce(
+      new ApiError("Can't reach the server.", 0, 'NETWORK_ERROR'),
+    );
+    findRx.mockResolvedValueOnce(myRxDetail());
+    const s = await renderToken({ appointmentId: 41 });
+    expect(s.textIn('visit-rx-status')).toBe(
+      "Can't reach the server.\nTry again",
+    );
+    await s.press('visit-rx-retry');
+    expect(findRx).toHaveBeenCalledTimes(2);
+    expect(s.exists('visit-prescription')).toBe(true);
+  });
+
+  test('refresh looks again, keeping the prescription shown if that fails', async () => {
+    api.getMyAppointment.mockResolvedValue(seen());
+    findRx.mockResolvedValue(myRxDetail());
+    const s = await renderToken({ appointmentId: 41 });
+    findRx.mockRejectedValue(new Error('offline'));
+    await s.press('refresh');
+    expect(findRx).toHaveBeenCalledTimes(2);
+    expect(s.exists('visit-prescription')).toBe(true);
+  });
 });
 
 test('no upcoming visit: offers to book', async () => {

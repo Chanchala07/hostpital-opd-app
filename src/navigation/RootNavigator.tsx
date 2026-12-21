@@ -8,6 +8,7 @@ import {
   createNativeStackNavigator,
   type NativeStackScreenProps,
 } from '@react-navigation/native-stack';
+import { resetPassword } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import type { User } from '../auth/types';
 import {
@@ -15,11 +16,13 @@ import {
   type OpenableNotification,
 } from '../notifications/NotificationsContext';
 import CreateAccountScreen from '../screens/auth/CreateAccountScreen';
+import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import LoginScreen from '../screens/auth/LoginScreen';
 import AddPatientScreen from '../screens/common/AddPatientScreen';
 import AddStaffScreen from '../screens/doctor/AddStaffScreen';
 import DeskBookingScreen from '../screens/assistant/DeskBookingScreen';
 import PatientRecordScreen from '../screens/doctor/PatientRecordScreen';
+import VisitDetailScreen from '../screens/doctor/VisitDetailScreen';
 import PrescribeScreen from '../screens/doctor/PrescribeScreen';
 import VisitDoneScreen from '../screens/doctor/VisitDoneScreen';
 import ProfileScreen from '../screens/common/ProfileScreen';
@@ -46,6 +49,8 @@ const QUEUE_TYPES = [
   'consultation_completed',
   // A patient checked themself in from the app (to the doctor and the desk).
   'patient_arrived',
+  // "Doctor is in OPD" (to the patient): opens that appointment's token.
+  'doctor_in_opd',
 ];
 
 /** A banner or push tapped: open the screen it is about. */
@@ -86,12 +91,26 @@ function LoginRoute({
     <LoginScreen
       onSignIn={signIn}
       onSetFirstPassword={setFirstPassword}
-      onForgotPassword={() => comingSoon('Forgot password')}
+      onForgotPassword={mobile =>
+        navigation.navigate('ForgotPassword', mobile ? { mobile } : undefined)
+      }
       onSignInWithOtp={() => comingSoon('Sign in with OTP')}
       onCreateAccount={() => navigation.navigate('CreateAccount')}
     />
   );
 }
+
+/** "Forgot password?": mobile number + new password, then back to Login. */
+const ForgotPasswordRoute = ({
+  navigation,
+  route,
+}: NativeStackScreenProps<RootStackParamList, 'ForgotPassword'>) => (
+  <ForgotPasswordScreen
+    initialMobile={route.params?.mobile}
+    onReset={resetPassword}
+    onBack={() => navigation.goBack()}
+  />
+);
 
 /** Once the account exists the user is signed in, so the patient app opens. */
 function CreateAccountRoute({
@@ -197,6 +216,10 @@ export default function RootNavigator() {
                 name="CreateAccount"
                 component={CreateAccountRoute}
               />
+              <Stack.Screen
+                name="ForgotPassword"
+                component={ForgotPasswordRoute}
+              />
             </>
           ) : (
             <>
@@ -210,6 +233,10 @@ export default function RootNavigator() {
                   <Stack.Screen
                     name="PatientRecord"
                     component={PatientRecordScreen}
+                  />
+                  <Stack.Screen
+                    name="VisitDetail"
+                    component={VisitDetailScreen}
                   />
                 </>
               ) : user.role === 'assistant' ? (

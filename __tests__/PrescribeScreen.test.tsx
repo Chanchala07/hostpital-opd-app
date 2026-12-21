@@ -6,9 +6,12 @@ import React from 'react';
 import { Alert, type AlertButton } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import * as queueApi from '../src/api/queue';
+import * as photosApi from '../src/api/visitPhotos';
+import type { VisitPhoto } from '../src/api/visitPhotos';
 import * as visitsApi from '../src/api/visits';
 import type { ConsultationVisit, MedicineInput } from '../src/api/visits';
 import PrescribeScreen from '../src/screens/doctor/PrescribeScreen';
+import * as camera from '../src/utils/camera';
 import { NOW } from '../test-utils/fixtures';
 import { flush, mount, pinDate, unmountAll } from '../test-utils/render';
 
@@ -18,7 +21,36 @@ jest.mock('../src/api/visits', () => ({
   savePrescription: jest.fn(),
 }));
 
+jest.mock('../src/api/visitPhotos', () => ({
+  listVisitPhotos: jest.fn(),
+  uploadVisitPhoto: jest.fn(),
+  deleteVisitPhoto: jest.fn(),
+  photoSource: (p: { path: string }) => ({
+    uri: `http://api.test${p.path}`,
+  }),
+}));
+jest.mock('../src/utils/camera', () => ({
+  ...jest.requireActual('../src/utils/camera'),
+  takePhoto: jest.fn(),
+  choosePhoto: jest.fn(),
+}));
+
 const getVisitId = queueApi.getVisitId as jest.Mock;
+const listVisitPhotos = photosApi.listVisitPhotos as jest.Mock;
+const uploadVisitPhoto = photosApi.uploadVisitPhoto as jest.Mock;
+const deleteVisitPhoto = photosApi.deleteVisitPhoto as jest.Mock;
+const takePhoto = camera.takePhoto as jest.Mock;
+const choosePhoto = camera.choosePhoto as jest.Mock;
+
+const photo = (id: number): VisitPhoto => ({
+  id,
+  mimeType: 'image/jpeg',
+  sizeBytes: 284113,
+  uploadedAt: new Date(2026, 10, 18, 10, 50).toISOString(),
+  uploadedBy: { id: 2, fullName: 'Dr. Sarah Johnson' },
+  mine: true,
+  path: `/patients/111/visits/77/photos/${id}`,
+});
 const getVisit = visitsApi.getVisit as jest.Mock;
 const savePrescription = visitsApi.savePrescription as jest.Mock;
 
@@ -73,6 +105,11 @@ beforeEach(() => {
   getVisitId.mockReset().mockResolvedValue(77);
   getVisit.mockReset().mockResolvedValue(visit());
   savePrescription.mockReset().mockResolvedValue(visit());
+  listVisitPhotos.mockReset().mockResolvedValue([]);
+  uploadVisitPhoto.mockReset();
+  deleteVisitPhoto.mockReset().mockResolvedValue(null);
+  takePhoto.mockReset().mockResolvedValue(null);
+  choosePhoto.mockReset().mockResolvedValue(null);
 });
 
 afterEach(async () => {
@@ -292,4 +329,117 @@ test('a first prescription starts empty', async () => {
     'Complaint\nFever, body ache · 2 days',
   );
   expect(s.textIn('rx-done')).toBe('Done');
+});
+
+describe('camera: a photo of the paper prescription', () => {
+  test('taken during the consultation, kept with the visit', async () => {
+    const s = await renderRx({ appointmentId: 11, visitId: 77 });
+    expect(listVisitPhotos).toHaveBeenCalledWith(111, 77);
+    expect(s.exists('add-photo')).toBe(true);
+    expect(s.textIn('visit-photos')).toContain('No photos yet.');
+
+    takePhoto.mockResolvedValue({ uri: 'file:///rx.jpg', base64: 'AAAA' });
+    let finish!: (p: VisitPhoto) => void;
+    uploadVisitPhoto.mockReturnValue(
+      new Promise<VisitPhoto>(resolve => (finish = resolve)),
+    );
+    await s.press('add-photo');
+    expect(uploadVisitPhoto).toHaveBeenCalledWith(111, 77, 'AAAA');
+    expect(s.exists('photo-uploading')).toBe(true);
+    expect(s.isDisabled('add-photo')).toBe(true); // one at a time
+
+    await ReactTestRenderer.act(async () => finish(photo(7)));
+    await flush();
+    expect(s.exists('photo-uploading')).toBe(false);
+    expect(s.ids(/^photo-\d+$/)).toEqual(['photo-7']);
+    expect(s.allText()).toContain('1 photo');
+    // the medicines are untouched
+    expect(savePrescription).not.toHaveBeenCalled();
+    expect(s.textIn('medicine-count')).toBe('1');
+  });
+
+  test('a photo opens full screen; the doctor can delete it, after asking', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    listVisitPhotos.mockResolvedValue([photo(7), photo(8)]);
+    const s = await renderRx({ appointmentId: 11, visitId: 77 });
+    expect(s.ids(/^photo-\d+$/)).toEqual(['photo-7', 'photo-8']);
+
+    await s.press('photo-7');
+    expect(s.textIn('photo-viewer')).toContain('Dr. Sarah Johnson');
+    await s.press('viewer-delete');
+    const buttons = alert.mock.calls[0][2] as AlertButton[];
+    await ReactTestRenderer.act(async () => {
+      buttons.find(b => b.text === 'Delete')!.onPress!();
+    });
+    await flush();
+    expect(deleteVisitPhoto).toHaveBeenCalledWith(photo(7));
+    expect(s.exists('photo-viewer')).toBe(false);
+    expect(s.ids(/^photo-\d+$/)).toEqual(['photo-8']);
+  });
+
+  test('backing out of the camera adds nothing', async () => {
+    const s = await renderRx({ appointmentId: 11, visitId: 77 });
+    await s.press('add-photo');
+    expect(uploadVisitPhoto).not.toHaveBeenCalled();
+    expect(s.exists('photo-uploading')).toBe(false);
+  });
+
+  test('or picked from the gallery: the gallery button spins, the camera waits', async () => {
+    const s = await renderRx({ appointmentId: 11, visitId: 77 });
+    expect(s.exists('add-photo-gallery')).toBe(true);
+    expect(s.textIn('photos-empty')).toBe(
+      'No photos yet. Tap the camera or the gallery at the top to add a photo of the paper prescription.',
+    );
+
+    choosePhoto.mockResolvedValue({
+      uri: 'file:///saved.jpg',
+      base64: 'BBBB',
+    });
+    let finish!: (p: VisitPhoto) => void;
+    uploadVisitPhoto.mockReturnValue(
+      new Promise<VisitPhoto>(resolve => (finish = resolve)),
+    );
+    await s.press('add-photo-gallery');
+    expect(choosePhoto).toHaveBeenCalled();
+    expect(takePhoto).not.toHaveBeenCalled();
+    expect(uploadVisitPhoto).toHaveBeenCalledWith(111, 77, 'BBBB');
+    expect(s.exists('photo-uploading')).toBe(true);
+    expect(s.byId('add-photo-gallery').props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(s.byId('add-photo').props.accessibilityState).toEqual({
+      disabled: true,
+      busy: false,
+    });
+
+    await ReactTestRenderer.act(async () => finish(photo(7)));
+    await flush();
+    expect(s.ids(/^photo-\d+$/)).toEqual(['photo-7']);
+    expect(s.isDisabled('add-photo-gallery')).toBe(false);
+    expect(s.isDisabled('add-photo')).toBe(false);
+  });
+
+  test('backing out of the gallery adds nothing; trouble says what happened', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const s = await renderRx({ appointmentId: 11, visitId: 77 });
+    await s.press('add-photo-gallery');
+    expect(uploadVisitPhoto).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+
+    const { CameraError } = jest.requireActual('../src/utils/camera');
+    choosePhoto.mockRejectedValue(new CameraError('Could not open the photo.'));
+    await s.press('add-photo-gallery');
+    expect(alert).toHaveBeenCalledWith('Photos', 'Could not open the photo.');
+    expect(uploadVisitPhoto).not.toHaveBeenCalled();
+  });
+
+  test('no camera until the visit is open', async () => {
+    getVisitId.mockResolvedValue(null);
+    const s = await renderRx({ appointmentId: 11 });
+    expect(s.exists('rx-error')).toBe(true);
+    expect(s.exists('add-photo')).toBe(false);
+    expect(s.exists('add-photo-gallery')).toBe(false);
+    expect(listVisitPhotos).not.toHaveBeenCalled();
+  });
 });

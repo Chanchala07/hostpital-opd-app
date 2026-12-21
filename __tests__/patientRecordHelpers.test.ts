@@ -3,10 +3,14 @@
  */
 
 import {
+  dateBlock,
   doseLine,
+  medicinesCount,
   monthYear,
+  realComplaint,
+  reportsCount,
   visitsSummary,
-  vitalsLine,
+  vitalItems,
 } from '../src/screens/doctor/patientRecordHelpers';
 
 test('month and year of a date', () => {
@@ -38,22 +42,29 @@ test.each([
   expect(visitsSummary(p)).toBe(text);
 });
 
-test('vitals on one line, only what was measured', () => {
-  expect(vitalsLine(null)).toBeNull();
+test('vitals as tiles, only what was measured; fever stands out', () => {
+  expect(vitalItems(null)).toEqual([]);
   expect(
-    vitalsLine({
+    vitalItems({
       temperatureF: 101.2,
       bp: '118/78',
       pulse: 96,
       spo2: 97,
       weightKg: 72,
-      heightCm: null,
+      heightCm: 172,
       hasFever: true,
       recordedAt: null,
     }),
-  ).toBe('Temp 101.2 °F · BP 118/78 · Pulse 96 · SpO₂ 97% · 72 kg');
+  ).toEqual([
+    { key: 'temp', label: 'Temp', value: '101.2 °F', alert: true },
+    { key: 'bp', label: 'BP', value: '118/78', alert: false },
+    { key: 'pulse', label: 'Pulse', value: '96', alert: false },
+    { key: 'spo2', label: 'SpO₂', value: '97%', alert: false },
+    { key: 'weight', label: 'Weight', value: '72 kg', alert: false },
+    { key: 'height', label: 'Height', value: '172 cm', alert: false },
+  ]);
   expect(
-    vitalsLine({
+    vitalItems({
       temperatureF: null,
       bp: null,
       pulse: 80,
@@ -63,7 +74,28 @@ test('vitals on one line, only what was measured', () => {
       hasFever: false,
       recordedAt: null,
     }),
-  ).toBe('Pulse 80');
+  ).toEqual([{ key: 'pulse', label: 'Pulse', value: '80', alert: false }]);
+});
+
+test('a desk booking’s placeholder reason is not a complaint', () => {
+  expect(realComplaint('Fever, sore throat')).toBe('Fever, sore throat');
+  expect(realComplaint('  Cough ')).toBe('Cough');
+  expect(realComplaint('Booked at the desk')).toBeNull();
+  expect(realComplaint('booked at the desk')).toBeNull();
+  expect(realComplaint('   ')).toBeNull();
+  expect(realComplaint(null)).toBeNull();
+});
+
+test('date block and counts', () => {
+  expect(dateBlock('2026-08-02')).toEqual({
+    day: '2',
+    month: 'Aug',
+    year: '2026',
+  });
+  expect(medicinesCount(1)).toBe('1 medicine');
+  expect(medicinesCount(3)).toBe('3 medicines');
+  expect(reportsCount(1)).toBe('1 report');
+  expect(reportsCount(2)).toBe('2 reports');
 });
 
 test('how to take a medicine', () => {

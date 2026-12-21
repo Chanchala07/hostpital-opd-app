@@ -107,16 +107,13 @@ const dayOf = (date: string, over: object = {}) => ({
   ...over,
 });
 
+/** GET /patients/on-number entries. */
 const ritu = {
   id: 41,
   patientCode: 'PT-21075',
   fullName: 'Ritu Bansal',
-  age: 31,
-  gender: 'female',
   ageGender: '31 F',
-  phone: '+919876543210',
-  lastVisitDate: null,
-  visitCount: 1,
+  registeredHere: true,
 };
 const aarav = {
   ...ritu,
@@ -354,6 +351,87 @@ describe('the booking popup: mobile number + name', () => {
     expect(body).toContain(
       'set their own password the first time they sign in',
     );
+  });
+
+  test("the whole number typed: its patient's name fills in, and stays editable", async () => {
+    patientsOnNumber.mockResolvedValue([ritu, aarav]); // account holder first
+    quickBook.mockResolvedValue({ data: booked(), message: 'Booked' });
+    const s = await renderBooking();
+    await s.press('slot-11:00');
+    await s.type('booking-mobile', '98765');
+    await flush();
+    expect(s.byId('booking-name').props.value).toBe(''); // not a full number yet
+
+    await s.type('booking-mobile', '9876543210');
+    await flush();
+    expect(s.byId('booking-name').props.value).toBe('Ritu Bansal');
+    expect(s.textIn('patient-registered')).toBe(
+      'Registered patient · PT-21075. Booked straight away.',
+    );
+    expect(s.exists('error-name')).toBe(false);
+    // Someone else on the number: one tap.
+    await s.press('match-PT-21076');
+    expect(s.byId('booking-name').props.value).toBe('Aarav Bansal');
+
+    // Editable: a corrected / different name is booked as typed.
+    await s.type('booking-name', 'Aarav K Bansal');
+    expect(s.textIn('patient-new')).toContain('New patient');
+    await s.press('confirm-booking');
+    expect(quickBook.mock.calls[0][0]).toMatchObject({
+      phone: '9876543210',
+      fullName: 'Aarav K Bansal',
+    });
+  });
+
+  test('someone who never came to this clinic (e.g. signed up in the app) is found too', async () => {
+    const meena = {
+      id: 51,
+      patientCode: 'PT-21090',
+      fullName: 'Meena Joshi',
+      ageGender: '41 F',
+      registeredHere: false,
+    };
+    patientsOnNumber.mockResolvedValue([meena]);
+    quickBook.mockResolvedValue({ data: booked(), message: 'Booked' });
+    const s = await renderBooking();
+    await fillPopup(s, '11:00', '9566700001');
+    expect(s.byId('booking-name').props.value).toBe('Meena Joshi');
+    expect(s.textIn('patient-registered')).toBe(
+      'Registered patient · PT-21090 · new to this clinic. Booked straight away.',
+    );
+    await s.press('confirm-booking');
+    expect(quickBook.mock.calls[0][0]).toMatchObject({
+      phone: '9566700001',
+      fullName: 'Meena Joshi',
+    });
+  });
+
+  test('a typed name is kept; a filled-in name goes when the number changes', async () => {
+    patientsOnNumber.mockImplementation(async (mobile: string) =>
+      mobile === '9876543210' ? [ritu] : [],
+    );
+    const s = await renderBooking();
+    await s.press('slot-11:00');
+
+    // Name typed first: the lookup doesn't replace it.
+    await s.type('booking-name', 'Kavya Rao');
+    await s.type('booking-mobile', '9876543210');
+    await flush();
+    expect(s.byId('booking-name').props.value).toBe('Kavya Rao');
+    expect(s.exists('registered-on-number')).toBe(true); // still offered
+
+    // Cleared, it fills in; a wrong digit then takes the name away with it.
+    await s.type('booking-name', '');
+    await s.type('booking-mobile', '9876543219');
+    await flush();
+    await s.type('booking-mobile', '9876543210');
+    await flush();
+    expect(s.byId('booking-name').props.value).toBe('Ritu Bansal');
+    await s.type('booking-mobile', '987654321');
+    expect(s.byId('booking-name').props.value).toBe('');
+    await s.type('booking-mobile', '9555577701'); // no one on it
+    await flush();
+    expect(s.byId('booking-name').props.value).toBe('');
   });
 
   test('a doctor at another clinic is booked at that clinic', async () => {

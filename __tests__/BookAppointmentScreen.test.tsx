@@ -16,12 +16,16 @@ import {
   buildReason,
   dayCaption,
   departmentsOf,
+  findDoctors,
+  HEALTH_PROBLEMS,
   keepDayIndex,
   keepSlot,
   nextOpdDates,
   periodOf,
+  problemsIn,
   searchDoctors,
   slotsByPeriod,
+  treats,
   toIsoDate,
   visitTypeFor,
 } from '../src/screens/patient/bookingHelpers';
@@ -875,9 +879,155 @@ describe('search by doctor or clinic name', () => {
       },
       ...directory,
     ];
-    expect(
-      searchDoctors(named, 'iyer').map(m => m.doctor.id),
-    ).toEqual([8, 2]);
+    expect(searchDoctors(named, 'iyer').map(m => m.doctor.id)).toEqual([8, 2]);
+  });
+
+  describe('by problem', () => {
+    const problemOf = (id: string) => HEALTH_PROBLEMS.find(p => p.id === id)!;
+    const isSelected = (
+      s: Awaited<ReturnType<typeof renderBooking>>,
+      id: string,
+    ) => s.byId(`problem-${id}`).props.accessibilityState.selected;
+
+    test('"Hair & skin" lists the skin doctors of every clinic; picking one books as before', async () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      bookAppointment.mockResolvedValue({
+        slotTime: '09:00',
+        token: null,
+        doctor: { fullName: 'Dr. Meera Iyer' },
+      });
+      const s = await renderBooking();
+      expect(HEALTH_PROBLEMS.map(p => s.textIn(`problem-${p.id}`))).toEqual([
+        'Fever & cold',
+        'Hair & skin',
+        'Bones & joints',
+        'Ear, nose & throat',
+        'Child health',
+        'Women’s health',
+      ]);
+      expect(s.byId('booking-search').props.placeholder).toBe(
+        'Search doctor, clinic or problem',
+      );
+
+      await s.press('problem-skin');
+      expect(isSelected(s, 'skin')).toBe(true);
+      expect(getDoctors).toHaveBeenCalledWith(2); // every clinic
+      expect(s.textIn('search-count')).toBe('1 doctor for hair & skin');
+      expect(s.textIn('result-2-8')).toBe(
+        'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
+      );
+      // The form steps aside while the list shows.
+      expect(s.byId('dept-1')).toBeUndefined();
+      expect(s.byId('confirm-booking')).toBeUndefined();
+
+      // Picking the doctor: the same as from the search.
+      await s.press('result-2-8');
+      expect(isSelected(s, 'skin')).toBe(false); // list closed
+      expect(s.textIn('facility-select')).toBe('Lakeview Clinic');
+      expect(s.byId('doctor-8').props.accessibilityState.checked).toBe(true);
+      expect(s.summary()).toBe('Dr. Meera Iyer · Today 15 · 09:00 AM');
+
+      await s.press('tag-Fever');
+      await s.press('confirm-booking');
+      expect(bookAppointment.mock.calls[0][0]).toMatchObject({
+        facilityId: 2,
+        doctorId: 8,
+        date: '2026-10-15',
+        slotTime: '09:00',
+      });
+      expect(alert.mock.calls[0][0]).toBe('Booking requested');
+    });
+
+    test('typing narrows the list; none says so; tapping the chip again closes it', async () => {
+      const s = await renderBooking();
+      const before = s.summary();
+
+      await s.press('problem-fever');
+      expect(s.textIn('search-count')).toBe('3 doctors for fever & cold');
+      ['result-1-2', 'result-1-4', 'result-2-9'].forEach(id =>
+        expect(s.byId(id)).toBeDefined(),
+      );
+      expect(s.byId('result-1-6')).toBeUndefined(); // Paediatrics
+
+      await s.type('booking-search', 'lake');
+      expect(s.textIn('search-count')).toBe('1 doctor for fever & cold');
+      expect(s.byId('result-2-9')).toBeDefined();
+      await s.type('booking-search', 'xyz');
+      expect(s.textIn('search-empty')).toMatch(
+        /No doctor matches “xyz” for fever & cold/,
+      );
+
+      // Another problem replaces it; one with no doctors says so.
+      await s.press('clear-search');
+      await s.press('problem-ent');
+      expect(isSelected(s, 'fever')).toBe(false);
+      expect(s.textIn('search-empty')).toMatch(
+        /No doctors for ear, nose & throat yet/,
+      );
+
+      await s.press('problem-ent');
+      expect(isSelected(s, 'ent')).toBe(false);
+      expect(s.summary()).toBe(before); // the picks are kept
+      expect(s.byId('confirm-booking')).toBeDefined();
+    });
+
+    test('a problem typed in the search finds its doctors too', async () => {
+      const s = await renderBooking();
+      await s.type('booking-search', 'acne');
+      expect(s.textIn('search-count')).toBe('1 doctor found');
+      expect(s.byId('result-2-8')).toBeDefined();
+
+      await s.type('booking-search', 'kid fever');
+      expect(s.textIn('search-count')).toBe('4 doctors found');
+      expect(s.byId('result-1-6')).toBeDefined(); // Paediatrics
+    });
+
+    test('matching a problem: department, specialty or qualification', () => {
+      const skin = problemOf('skin');
+      const bones = problemOf('bones');
+      const ent = problemOf('ent');
+      const fever = problemOf('fever');
+      expect(treats(LAKEVIEW_DOCTORS[0], skin)).toBe(true); // Dermatology
+      expect(treats(DOCTORS[0], skin)).toBe(false);
+      expect(treats(DOCTORS[0], fever)).toBe(true); // General Medicine
+      const anil = doctor({ specialization: 'Sports medicine' });
+      expect(treats(anil, bones)).toBe(true);
+      const surgeon = doctor({
+        departmentName: null,
+        specialization: null,
+        qualification: 'MBBS, MS (ENT)',
+      });
+      expect(treats(surgeon, ent)).toBe(true);
+      expect(treats(surgeon, fever)).toBe(false);
+      // "ENT" is a whole word; "Enteric" is not it.
+      expect(treats(doctor({ departmentName: 'Enteric diseases' }), ent)).toBe(
+        false,
+      );
+
+      const ids = (q: string) => problemsIn(q).map(p => p.id);
+      expect(ids('knee pain')).toEqual(['bones']);
+      expect(ids('kne')).toEqual(['bones']); // still typing
+      expect(ids('ea')).toEqual([]); // too short to guess
+      expect(ids('ear')).toEqual(['ent']);
+      expect(ids('BP')).toEqual(['fever']);
+      expect(ids('pimples on child')).toEqual(['skin', 'child']);
+      expect(ids('sarah')).toEqual([]);
+
+      const directory = [
+        { facility: SUNRISE, doctors: DOCTORS },
+        { facility: LAKEVIEW, doctors: LAKEVIEW_DOCTORS },
+      ];
+      const found = (q: string, id: string | null) =>
+        findDoctors(directory, q, id ? problemOf(id) : null).map(
+          m => m.doctor.id,
+        );
+      expect(found('', 'child')).toEqual([6]);
+      expect(found('', 'fever')).toEqual([2, 4, 9]);
+      expect(found('rajesh', 'fever')).toEqual([4]);
+      expect(found('rajesh', 'skin')).toEqual([]);
+      expect(found('sarah', null)).toEqual([2]); // just the search
+      expect(found('', null)).toEqual([]);
+    });
   });
 });
 

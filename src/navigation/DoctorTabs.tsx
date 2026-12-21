@@ -30,6 +30,7 @@ const profileIcon = ({ color, size }: TabIconProps) => (
 /** The doctor's patients today, live. */
 function DoctorPatientsScreen({
   navigation,
+  route,
 }: BottomTabScreenProps<DoctorTabParamList, 'Patients'>) {
   const onFocus = useCallback(
     (callback: () => void) => navigation.addListener('focus', callback),
@@ -38,6 +39,7 @@ function DoctorPatientsScreen({
   return (
     <PatientListScreen
       viewer="doctor"
+      show={route.params}
       onBack={() => navigation.navigate('Home')}
       onAddPatient={() => navigation.getParent()?.navigate('AddPatient')}
       onFocus={onFocus}

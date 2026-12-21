@@ -31,6 +31,13 @@ import { colors } from '../../theme/colors';
 import { userMessage } from '../../utils/errors';
 import MedicineSheet from './MedicineSheet';
 import {
+  CameraButton,
+  GalleryButton,
+  PhotosCard,
+  PhotoViewer,
+  useVisitPhotos,
+} from './VisitPhotos';
+import {
   MAX_MEDICINES,
   asInput,
   medicineTitle,
@@ -56,6 +63,9 @@ const keyed = (m: MedicineInput): Medicine => ({
 /**
  * Doctor, during the consultation: write the patient's medicines. Each change
  * is saved to the visit's draft prescription; "Visit complete" finalises it.
+ * The camera at the top photographs the paper prescription, the gallery
+ * button picks a photo already on the phone; either is kept with the visit
+ * (the patient sees it with their prescription).
  */
 export default function PrescribeScreen({ navigation, route }: Props) {
   const { appointmentId, visitId: knownVisitId } = route.params;
@@ -182,6 +192,10 @@ export default function PrescribeScreen({ navigation, route }: Props) {
 
   const ready = load.status === 'ready' ? load : null;
   const visit = ready?.visit;
+  const photos = useVisitPhotos(
+    visit?.patient.id ?? null,
+    ready?.visitId ?? null,
+  );
 
   return (
     <View style={styles.screen}>
@@ -196,7 +210,9 @@ export default function PrescribeScreen({ navigation, route }: Props) {
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
         <View style={styles.flex}>
-          <Text style={styles.title}>Prescription</Text>
+          <Text style={styles.title} numberOfLines={1}>
+            Prescription
+          </Text>
           {visit ? (
             <Text style={styles.subtitle} numberOfLines={1}>
               {[visit.token, visit.patient.fullName, visit.patient.ageGender]
@@ -206,6 +222,18 @@ export default function PrescribeScreen({ navigation, route }: Props) {
           ) : null}
         </View>
         {ready ? <SaveStatus state={save.state} /> : null}
+        {ready ? (
+          <View style={styles.photoButtons}>
+            <GalleryButton
+              uploadingFrom={photos.uploadingFrom}
+              onPress={() => photos.addPhoto('gallery')}
+            />
+            <CameraButton
+              uploadingFrom={photos.uploadingFrom}
+              onPress={() => photos.addPhoto('camera')}
+            />
+          </View>
+        ) : null}
       </View>
 
       {load.status === 'loading' ? (
@@ -298,6 +326,16 @@ export default function PrescribeScreen({ navigation, route }: Props) {
               </Text>
             )}
 
+            <PhotosCard
+              photos={photos.photos}
+              uploadingUri={photos.uploading}
+              imageKey={photos.imageKey}
+              onOpen={photos.setViewing}
+              onRetry={() => photos.fetchPhotos()}
+              onImageError={photos.onImageError}
+              emptyText="No photos yet. Tap the camera or the gallery at the top to add a photo of the paper prescription."
+            />
+
             <Text style={styles.mutedSmall}>
               Saved as you write. "Visit complete" finalises the prescription
               and sends it to the patient.
@@ -351,6 +389,13 @@ export default function PrescribeScreen({ navigation, route }: Props) {
           />
         </>
       )}
+
+      <PhotoViewer
+        photo={photos.viewing}
+        topInset={insets.top}
+        onClose={() => photos.setViewing(null)}
+        onDelete={photos.confirmRemove}
+      />
     </View>
   );
 }
@@ -503,6 +548,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   title: { fontSize: 20, fontWeight: '700', color: colors.navy },
+  photoButtons: { flexDirection: 'row', gap: 8 },
   subtitle: { marginTop: 1, fontSize: 13, color: colors.muted },
   status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statusText: { fontSize: 13, fontWeight: '600', color: colors.muted },

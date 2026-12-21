@@ -14,6 +14,10 @@ export type NotificationType =
   | 'consultation_completed'
   | 'doctor_availability'
   | 'patient_arrived'
+  // The doctor switched to Available: to patients still waiting for them today.
+  | 'doctor_in_opd'
+  // Forgot password set a new password for this account.
+  | 'password_changed'
   | (string & {});
 
 export type AppNotification = {
