@@ -125,7 +125,11 @@ export default function VisitPrescription({
     <View style={styles.rxWrap}>
       <View testID="visit-card" style={styles.card}>
         <View style={styles.doctorRow}>
-          <Avatar name={a.doctor.fullName} size={48} />
+          <Avatar
+            name={a.doctor.fullName}
+            size={48}
+            photo={a.doctor.photoPath}
+          />
           <View style={styles.flex}>
             <Text style={styles.doctorName}>{a.doctor.fullName}</Text>
             <Text style={styles.muted}>

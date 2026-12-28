@@ -41,6 +41,8 @@ export type MyPrescriptionDetail = MyPrescription & {
     hasFever: boolean;
   } | null;
   doctor: MyPrescription['doctor'] & {
+    /** Profile photo; null or missing: none. */
+    photoPath?: string | null;
     qualification: string | null;
     registrationNo: string | null;
     opdRoom: string | null;

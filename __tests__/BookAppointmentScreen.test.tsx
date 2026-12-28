@@ -10,6 +10,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as bookingApi from '../src/api/booking';
 import type { DaySlots, PortalDoctor, SlotDto } from '../src/api/booking';
 import { ApiError } from '../src/api/client';
+import { API_BASE_URL } from '../src/api/config';
 import * as profileApi from '../src/api/profile';
 import BookAppointmentScreen from '../src/screens/patient/BookAppointmentScreen';
 import {
@@ -171,7 +172,13 @@ beforeEach(() => {
   androidOpen.mockClear();
 });
 
-afterEach(() => {
+/** Screens rendered in a test: unmounted after it (stops their timers). */
+const rendered: ReactTestRenderer.ReactTestRenderer[] = [];
+
+afterEach(async () => {
+  await ReactTestRenderer.act(async () => {
+    rendered.splice(0).forEach(r => r.unmount());
+  });
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
@@ -189,6 +196,7 @@ async function renderBooking() {
       </SafeAreaProvider>,
     );
   });
+  rendered.push(renderer);
   const byId = (testID: string) => renderer.root.findAllByProps({ testID })[0];
   const textOf = (node: ReactTestRenderer.ReactTestInstance) =>
     node
@@ -768,7 +776,7 @@ describe('search by doctor or clinic name', () => {
     // Every clinic's doctors are searched.
     expect(getDoctors).toHaveBeenCalledWith(1);
     expect(getDoctors).toHaveBeenCalledWith(2);
-    expect(s.textIn('search-count')).toBe('1 doctor found');
+    expect(s.textIn('search-count')).toBe('1 result found');
     expect(s.textIn('result-2-8')).toBe(
       'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
     );
@@ -795,18 +803,45 @@ describe('search by doctor or clinic name', () => {
     expect(alert.mock.calls[0][0]).toBe('Booking requested');
   });
 
+  test("doctors' photos show in the list and in search; initials without one", async () => {
+    const path = (id: number) =>
+      `/public/staff-photos/${id}/${'c3'.repeat(16)}`;
+    getDoctors.mockImplementation(async (fid: number) =>
+      fid === 2
+        ? [{ ...LAKEVIEW_DOCTORS[0], photoPath: path(8) }, LAKEVIEW_DOCTORS[1]]
+        : [{ ...DOCTORS[0], photoPath: path(2) }, ...DOCTORS.slice(1)],
+    );
+    const s = await renderBooking();
+    const photoIn = (testID: string) =>
+      s.byId(testID).findAllByProps({ testID: 'avatar-photo' })[0]?.props
+        .source;
+
+    expect(photoIn('doctor-2')).toEqual({ uri: `${API_BASE_URL}${path(2)}` });
+    expect(s.textIn('doctor-2')).toMatch(/^Dr\. Sarah Johnson\n/); // no initials
+    expect(photoIn('doctor-4')).toBeUndefined();
+    expect(s.textIn('doctor-4')).toMatch(/^RM\nDr\. Rajesh Mehta\n/);
+
+    await s.type('booking-search', 'meera');
+    expect(photoIn('result-2-8')).toEqual({
+      uri: `${API_BASE_URL}${path(8)}`,
+    });
+    expect(s.textIn('result-2-8')).toBe(
+      'Dr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
+    );
+  });
+
   test("a clinic's name lists its doctors; no match says so; clearing keeps the picks", async () => {
     const s = await renderBooking();
     const before = s.summary();
 
     await s.type('booking-search', 'Lakeview');
-    expect(s.textIn('search-count')).toBe('2 doctors found');
+    expect(s.textIn('search-count')).toBe('2 results found');
     expect(s.byId('result-2-8')).toBeDefined();
     expect(s.byId('result-2-9')).toBeDefined();
 
     // Clinic and department words together narrow it down.
     await s.type('booking-search', 'sunrise general');
-    expect(s.textIn('search-count')).toBe('2 doctors found');
+    expect(s.textIn('search-count')).toBe('2 results found');
     expect(s.byId('result-1-2')).toBeDefined();
     expect(s.byId('result-1-4')).toBeDefined();
     // The doctor already chosen is marked.
@@ -844,7 +879,7 @@ describe('search by doctor or clinic name', () => {
     await s.type('booking-search', 'sarah');
     expect(s.textIn('search-error')).toMatch(/Can't reach the server\./);
     await s.press('search-error-retry');
-    expect(s.textIn('search-count')).toBe('1 doctor found');
+    expect(s.textIn('search-count')).toBe('1 result found');
   });
 
   test('pull to refresh during a search reloads the doctors', async () => {
@@ -853,7 +888,7 @@ describe('search by doctor or clinic name', () => {
     const loads = getDoctors.mock.calls.length;
     await s.pull();
     expect(getDoctors.mock.calls.length).toBeGreaterThan(loads + 1);
-    expect(s.textIn('search-count')).toBe('1 doctor found');
+    expect(s.textIn('search-count')).toBe('1 result found');
   });
 
   test('matching: every word, names first, "Dr" and punctuation ignored', () => {
@@ -882,6 +917,8 @@ describe('search by doctor or clinic name', () => {
     expect(searchDoctors(named, 'iyer').map(m => m.doctor.id)).toEqual([8, 2]);
   });
 
+  // Find by problem (disease) is turned off for now: the screen tests are
+  // skipped until it's back (the matching itself is still tested below).
   describe('by problem', () => {
     const problemOf = (id: string) => HEALTH_PROBLEMS.find(p => p.id === id)!;
     const isSelected = (
@@ -889,7 +926,20 @@ describe('search by doctor or clinic name', () => {
       id: string,
     ) => s.byId(`problem-${id}`).props.accessibilityState.selected;
 
-    test('"Hair & skin" lists the skin doctors of every clinic; picking one books as before', async () => {
+    test('turned off: no problem chips; a problem typed finds no doctors', async () => {
+      const s = await renderBooking();
+      expect(s.byId('problem-skin')).toBeUndefined();
+      expect(s.byId('booking-search').props.placeholder).toBe(
+        'Search doctor, clinic or area',
+      );
+      await s.type('booking-search', 'acne');
+      expect(s.byId('search-empty')).toBeDefined();
+      // Doctors are still found by their department.
+      await s.type('booking-search', 'dermatology');
+      expect(s.textIn('search-count')).toBe('1 result found');
+    });
+
+    test.skip('"Hair & skin" lists the skin doctors of every clinic; picking one books as before', async () => {
       const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
       bookAppointment.mockResolvedValue({
         slotTime: '09:00',
@@ -906,7 +956,7 @@ describe('search by doctor or clinic name', () => {
         'Women’s health',
       ]);
       expect(s.byId('booking-search').props.placeholder).toBe(
-        'Search doctor, clinic or problem',
+        'Search doctor, clinic or area',
       );
 
       await s.press('problem-skin');
@@ -938,7 +988,7 @@ describe('search by doctor or clinic name', () => {
       expect(alert.mock.calls[0][0]).toBe('Booking requested');
     });
 
-    test('typing narrows the list; none says so; tapping the chip again closes it', async () => {
+    test.skip('typing narrows the list; none says so; tapping the chip again closes it', async () => {
       const s = await renderBooking();
       const before = s.summary();
 
@@ -971,14 +1021,14 @@ describe('search by doctor or clinic name', () => {
       expect(s.byId('confirm-booking')).toBeDefined();
     });
 
-    test('a problem typed in the search finds its doctors too', async () => {
+    test.skip('a problem typed in the search finds its doctors too', async () => {
       const s = await renderBooking();
       await s.type('booking-search', 'acne');
-      expect(s.textIn('search-count')).toBe('1 doctor found');
+      expect(s.textIn('search-count')).toBe('1 result found');
       expect(s.byId('result-2-8')).toBeDefined();
 
       await s.type('booking-search', 'kid fever');
-      expect(s.textIn('search-count')).toBe('4 doctors found');
+      expect(s.textIn('search-count')).toBe('4 results found');
       expect(s.byId('result-1-6')).toBeDefined(); // Paediatrics
     });
 

@@ -19,7 +19,13 @@ export type MyAppointment = {
   statusLabel: string;
   reason: string | null;
   patient: { id: number; fullName: string };
-  doctor: { id: number; fullName: string; opdRoom: string | null };
+  doctor: {
+    id: number;
+    fullName: string;
+    opdRoom: string | null;
+    /** Profile photo; null or missing: none. */
+    photoPath?: string | null;
+  };
   facility: { id: number; name: string };
   department: { id: number | null; name: string | null };
   /** The visit, once the doctor has started it (its prescription photos); null before (an older server leaves it out). */

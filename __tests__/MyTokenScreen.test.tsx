@@ -145,7 +145,7 @@ test('refresh shows "Your turn is next" when the queue reaches you', async () =>
   await s.press('refresh');
   expect(s.textIn('token-banner')).toContain('Your turn is next');
   expect(s.textIn('token-banner')).toContain(
-    "Please proceed to the doctor's cabin · Dr. Sarah Johnson · Room 103.",
+    "Please proceed to the doctor's room · Dr. Sarah Johnson.",
   );
   expect(s.textIn('token-headline')).toBe("YOU'RE NEXT");
 });

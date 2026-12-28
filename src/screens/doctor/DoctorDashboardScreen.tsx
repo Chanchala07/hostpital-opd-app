@@ -258,7 +258,7 @@ export default function DoctorDashboardScreen({ navigation }: Props) {
     <View style={styles.screen}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        <Avatar name={doctorName} />
+        <Avatar name={doctorName} photo={queue?.doctor.photoPath} />
         <View style={styles.flex}>
           <Text style={styles.greeting}>{greetingFor(now)}</Text>
           <Text style={styles.doctorName} numberOfLines={1}>

@@ -8,11 +8,16 @@ export type Facility = {
   name: string;
   city: string | null;
   address: string | null;
+  state?: string | null;
+  /** 6 digits */
+  pincode?: string | null;
 };
 
 export type PortalDoctor = {
   id: number;
   fullName: string;
+  /** Profile photo (shown instead of the initials); null or missing: none. */
+  photoPath?: string | null;
   departmentId: number | null;
   departmentName: string | null;
   specialization: string | null;

@@ -45,7 +45,11 @@ export default function PrescriptionDetails({
       {/* Doctor + visit */}
       <View testID="rx-visit" style={styles.card}>
         <View style={styles.doctorRow}>
-          <Avatar name={rx.doctor.fullName} size={48} />
+          <Avatar
+            name={rx.doctor.fullName}
+            size={48}
+            photo={rx.doctor.photoPath}
+          />
           <View style={styles.flex}>
             <Text style={styles.doctorName}>{rx.doctor.fullName}</Text>
             <Text style={styles.mutedSmall}>

@@ -178,7 +178,7 @@ function AddStaffRoute({
   return (
     <AddStaffScreen
       onClose={() => navigation.goBack()}
-      onSaved={({ staff, invite }, role) => {
+      onSaved={({ staff, invite }, role, photoFailed) => {
         navigation.goBack();
         // With a default password nothing is sent: the account works at once.
         const via = invite?.channels
@@ -186,9 +186,12 @@ function AddStaffRoute({
           .join(' and ');
         Alert.alert(
           role === 'doctor' ? 'Doctor added' : 'Assistant added',
-          via
+          (via
             ? `${staff.fullName} will get a link by ${via} to set a password, then sign in with their mobile number.`
-            : `${staff.fullName} can sign in now with their mobile number and the password you set.`,
+            : `${staff.fullName} can sign in now with their mobile number and the password you set.`) +
+            (photoFailed
+              ? '\n\nThe photo could not be uploaded. They can add one from Profile.'
+              : ''),
         );
       }}
     />

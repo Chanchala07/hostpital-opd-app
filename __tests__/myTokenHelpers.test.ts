@@ -66,7 +66,7 @@ describe('tokenView', () => {
     expect(v.headline).toBe("YOU'RE NEXT");
     expect(v.banner.title).toBe('Your turn is next');
     expect(v.banner.body).toBe(
-      "Please proceed to the doctor's cabin · Dr. Sarah Johnson · Room 103.",
+      "Please proceed to the doctor's room · Dr. Sarah Johnson.",
     );
   });
 
@@ -130,6 +130,8 @@ describe('tokenView', () => {
   test('called in, pending, completed and cancelled', () => {
     expect(tokenView(myDetail(1, { status: 'called' }), TODAY)).toMatchObject({
       headline: 'PLEASE GO IN',
+      banner: { body: 'Please go in now · Dr. Sarah Johnson.' },
+      queueNote: "Please go to the doctor's room.",
       estimatedTime: 'Now',
       canCancel: false,
     });

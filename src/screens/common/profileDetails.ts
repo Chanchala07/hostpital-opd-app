@@ -7,6 +7,7 @@ import {
   type PatientMe,
   type StaffMe,
 } from '../../api/profile';
+import { experienceLabel } from '../../utils/experience';
 import { dateParts, formatSlotTime } from '../../utils/format';
 import { WEEKDAYS } from '../doctor/addStaffForm';
 import { ageLabel } from './addPatientForm';
@@ -119,6 +120,10 @@ function staffDetails(me: StaffMe): ProfileDetails {
             { label: 'Specialisation', value: orEmpty(d.specialization) },
             { label: 'Qualification', value: orEmpty(d.qualification) },
             { label: 'Registration no.', value: orEmpty(d.registrationNo) },
+            {
+              label: 'Experience',
+              value: orEmpty(experienceLabel(d.experienceYears)),
+            },
             employeeId,
           ],
         },

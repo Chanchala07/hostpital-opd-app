@@ -84,12 +84,11 @@ export function progressSteps(a: MyAppointmentDetail): StatusStep[] {
 export const roomName = (opdRoom: string | null) =>
   opdRoom ? `Room ${opdRoom.replace(/^room\s+/i, '')}` : null;
 
-const roomOf = (a: MyAppointmentDetail) =>
-  roomName(a.doctor.opdRoom) ?? "the doctor's cabin";
+/** Where the patient goes when called: never a room number (the OPD room is optional). */
+const DOCTOR_ROOM = "the doctor's room";
 
 export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
   const q = a.queueStatus;
-  const room = roomOf(a);
   const slot = a.slotLabel ?? (a.slotTime ? formatSlotTime(a.slotTime) : '—');
   const moved =
     a.originalSlotTime && a.slotTime && a.originalSlotTime !== a.slotTime
@@ -128,12 +127,12 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
         banner: {
           tone: 'success',
           title: "It's your turn",
-          body: `Please go in now · ${a.doctor.fullName} · ${room}.`,
+          body: `Please go in now · ${a.doctor.fullName}.`,
         },
         headline: 'PLEASE GO IN',
         estimatedTime: 'Now',
         ahead: '0',
-        queueNote: `Please go to ${room}.`,
+        queueNote: `Please go to ${DOCTOR_ROOM}.`,
       };
     case 'in_consultation':
       return {
@@ -186,10 +185,10 @@ export function tokenView(a: MyAppointmentDetail, todayIso: string): TokenView {
       banner: {
         tone: 'success',
         title: 'Your turn is next',
-        body: `Please proceed to the doctor's cabin · ${a.doctor.fullName} · ${room}.`,
+        body: `Please proceed to ${DOCTOR_ROOM} · ${a.doctor.fullName}.`,
       },
       headline: "YOU'RE NEXT",
-      queueNote: `Please wait near ${room}.`,
+      queueNote: `Please wait near ${DOCTOR_ROOM}.`,
     };
   }
   if (moved) {

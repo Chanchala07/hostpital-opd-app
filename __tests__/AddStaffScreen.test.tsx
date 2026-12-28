@@ -3,11 +3,13 @@
  */
 
 import React from 'react';
-import { Text } from 'react-native';
+import { Alert, Text, type AlertButton } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../src/api/client';
 import * as staffApi from '../src/api/staff';
+import * as photoApi from '../src/api/staffPhotos';
+import * as camera from '../src/utils/camera';
 import AddStaffScreen from '../src/screens/doctor/AddStaffScreen';
 
 jest.mock('../src/api/staff', () => ({
@@ -15,8 +17,21 @@ jest.mock('../src/api/staff', () => ({
   createStaff: jest.fn(),
 }));
 
+jest.mock('../src/api/staffPhotos', () => ({
+  ...jest.requireActual('../src/api/staffPhotos'),
+  uploadStaffPhoto: jest.fn(),
+}));
+jest.mock('../src/utils/camera', () => ({
+  ...jest.requireActual('../src/utils/camera'),
+  takePhoto: jest.fn(),
+  choosePhoto: jest.fn(),
+}));
+
 const getOptions = staffApi.getStaffFormOptions as jest.Mock;
 const createStaff = staffApi.createStaff as jest.Mock;
+const uploadStaffPhoto = photoApi.uploadStaffPhoto as jest.Mock;
+const takePhoto = camera.takePhoto as jest.Mock;
+const choosePhoto = camera.choosePhoto as jest.Mock;
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -61,6 +76,11 @@ const CREATED = {
 beforeEach(() => {
   getOptions.mockReset().mockResolvedValue(OPTIONS);
   createStaff.mockReset().mockResolvedValue(CREATED);
+  uploadStaffPhoto
+    .mockReset()
+    .mockResolvedValue({ photoPath: '/public/staff-photos/9/abc' });
+  takePhoto.mockReset();
+  choosePhoto.mockReset();
 });
 
 async function renderScreen() {
@@ -135,6 +155,39 @@ async function fillPerson(s: Screen, name: string) {
   await s.type('staff-password', 'Meera@26');
 }
 
+/** A doctor that can be saved. */
+async function fillDoctor(s: Screen) {
+  await fillPerson(s, 'Dr. Meera Shah');
+  await s.type('specialization', 'Paediatrics');
+  await s.type('qualification', 'MBBS, MD (Paediatrics)');
+  await s.type('registration-no', 'MMC-2015-77120');
+  await s.pick('department', 3);
+  await s.type('fee', '500');
+}
+
+const PHOTO = { uri: 'file:///cache/meera.jpg', base64: 'bWVlcmE=' };
+
+/** "Add photo", then a button of the choice; returns the alerts after it. */
+async function choosePhotoFrom(s: Screen, button: string) {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    await s.press('profile-photo-add');
+    expect(alert.mock.calls[0][0]).toBe('Profile photo');
+    const buttons = alert.mock.calls[0][2] as AlertButton[];
+    expect(buttons.map(b => b.text)).toEqual([
+      'Take photo',
+      'Choose from gallery',
+      'Cancel',
+    ]);
+    await ReactTestRenderer.act(async () => {
+      await buttons.find(b => b.text === button)?.onPress?.();
+    });
+    return alert.mock.calls.slice(1);
+  } finally {
+    alert.mockRestore();
+  }
+}
+
 test('loads the facility options; doctor form with the default timetable', async () => {
   const s = await renderScreen();
   expect(s.allText()).toMatch(
@@ -166,11 +219,11 @@ test('checks every doctor field before saving', async () => {
     'qualification',
     'registrationNo',
     'departmentId',
-    'opdRoom',
     'fee',
   ]) {
     expect(s.errorOf(key)).toBeTruthy();
   }
+  expect(s.errorOf('opdRoom')).toBeUndefined(); // optional
 
   await s.pick('end-1', '09:00');
   expect(s.errorOf('schedule-1')).toBe('End time must be after start time.');
@@ -189,6 +242,8 @@ test('adds a doctor with clinic details and a Mon–Sat schedule', async () => {
   await s.type('specialization', 'Paediatrics');
   await s.type('qualification', 'MBBS, MD (Paediatrics)');
   await s.type('registration-no', 'MMC-2015-77120');
+  await s.type('experience', '12 yrs'); // digits only
+  expect(s.byId('experience').props.value).toBe('12');
   await s.pick('department', 3);
   await s.type('opd-room', 'Room 112');
   await s.type('fee', '₹ 500');
@@ -210,6 +265,7 @@ test('adds a doctor with clinic details and a Mon–Sat schedule', async () => {
       specialization: 'Paediatrics',
       qualification: 'MBBS, MD (Paediatrics)',
       registrationNo: 'MMC-2015-77120',
+      experienceYears: 12,
       departmentId: 3,
       opdRoom: 'Room 112',
       consultationFee: 500,
@@ -228,7 +284,47 @@ test('adds a doctor with clinic details and a Mon–Sat schedule', async () => {
         }),
     },
   });
-  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'doctor');
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'doctor', false);
+  expect(uploadStaffPhoto).not.toHaveBeenCalled(); // no photo was added
+});
+
+test('the OPD room is optional: a doctor saved without one does not send it', async () => {
+  const s = await renderScreen();
+  await fillPerson(s, 'Dr. Meera Shah');
+  await s.type('specialization', 'Paediatrics');
+  await s.type('qualification', 'MBBS, MD (Paediatrics)');
+  await s.type('registration-no', 'MMC-2015-77120');
+  await s.pick('department', 3);
+  await s.type('opd-room', '   ');
+  await s.type('fee', '500');
+
+  await s.press('submit-staff');
+  expect(s.errorOf('opdRoom')).toBeUndefined();
+  expect(createStaff).toHaveBeenCalledTimes(1);
+  const { doctor } = createStaff.mock.calls[0][0];
+  expect(doctor).toMatchObject({ departmentId: 3, consultationFee: 500 });
+  expect(doctor).not.toHaveProperty('opdRoom');
+  expect(doctor).not.toHaveProperty('experienceYears'); // optional too
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'doctor', false);
+});
+
+test('experience is whole years up to 70', async () => {
+  const s = await renderScreen();
+  await fillPerson(s, 'Dr. Meera Shah');
+  await s.type('specialization', 'Paediatrics');
+  await s.type('qualification', 'MBBS, MD (Paediatrics)');
+  await s.type('registration-no', 'MMC-2015-77120');
+  await s.pick('department', 3);
+  await s.type('fee', '500');
+  await s.type('experience', '75');
+
+  await s.press('submit-staff');
+  expect(s.errorOf('experience')).toBe('Experience must be at most 70 years.');
+  expect(createStaff).not.toHaveBeenCalled();
+
+  await s.type('experience', '0'); // just qualified
+  await s.press('submit-staff');
+  expect(createStaff.mock.calls[0][0].doctor.experienceYears).toBe(0);
 });
 
 test('adds an assistant with a desk and assigned doctors', async () => {
@@ -258,7 +354,85 @@ test('adds an assistant with a desk and assigned doctors', async () => {
     password: 'Meera@26',
     assistant: { desk: 'Desk 2', doctorIds: [2] },
   });
-  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'assistant');
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'assistant', false);
+});
+
+test('a doctor added with a profile photo: saved first, then the photo is uploaded', async () => {
+  takePhoto.mockResolvedValue(PHOTO);
+  const s = await renderScreen();
+  expect(s.allText()).toMatch(
+    /Profile photo\nOptional\. Patients see it when they book\.\nAdd photo/,
+  );
+  expect(s.exists('profile-photo-image')).toBe(false);
+  expect(s.exists('profile-photo-remove')).toBe(false);
+
+  await fillDoctor(s);
+  await choosePhotoFrom(s, 'Take photo');
+  expect(takePhoto).toHaveBeenCalledWith({
+    maxSide: camera.PROFILE_PHOTO_SIDE,
+  });
+  expect(s.byId('profile-photo-image').props.source).toEqual({
+    uri: PHOTO.uri,
+  });
+  expect(s.allText()).toMatch(/Change photo\nRemove/);
+
+  await s.press('submit-staff');
+  expect(createStaff).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(createStaff.mock.calls[0][0])).not.toMatch(/bWVlcmE/);
+  expect(uploadStaffPhoto).toHaveBeenCalledWith(9, PHOTO.base64); // the new doctor's id
+  expect(createStaff.mock.invocationCallOrder[0]).toBeLessThan(
+    uploadStaffPhoto.mock.invocationCallOrder[0],
+  );
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'doctor', false);
+});
+
+test('if the photo upload fails, the assistant is still added (once) and it is reported', async () => {
+  choosePhoto.mockResolvedValue(PHOTO);
+  uploadStaffPhoto.mockRejectedValue(new Error('Network error'));
+  const s = await renderScreen();
+  await s.press('role-assistant');
+  expect(s.allText()).toMatch(
+    /Profile photo\nOptional\. Shown on their profile\./,
+  );
+
+  await fillPerson(s, 'Pooja Rane');
+  await s.pick('desk', 'Desk 2');
+  await s.press('assign-doctor-2');
+  await choosePhotoFrom(s, 'Choose from gallery');
+  expect(choosePhoto).toHaveBeenCalledWith({
+    maxSide: camera.PROFILE_PHOTO_SIDE,
+  });
+
+  await s.press('submit-staff');
+  expect(createStaff).toHaveBeenCalledTimes(1);
+  expect(uploadStaffPhoto).toHaveBeenCalledWith(9, PHOTO.base64);
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'assistant', true);
+  expect(s.allText()).not.toMatch(/Network error/);
+});
+
+test('the photo is optional: backing out keeps none, and a picked one can be removed', async () => {
+  takePhoto
+    .mockResolvedValueOnce(null) // backed out of the camera
+    .mockRejectedValueOnce(new camera.CameraError('Camera is not available.'))
+    .mockResolvedValueOnce(PHOTO);
+  const s = await renderScreen();
+  expect(await choosePhotoFrom(s, 'Take photo')).toEqual([]);
+  expect(s.exists('profile-photo-image')).toBe(false);
+
+  expect(await choosePhotoFrom(s, 'Take photo')).toEqual([
+    ['Camera', 'Camera is not available.'],
+  ]);
+  expect(s.exists('profile-photo-image')).toBe(false);
+
+  await choosePhotoFrom(s, 'Take photo');
+  expect(s.exists('profile-photo-image')).toBe(true);
+  await s.press('profile-photo-remove');
+  expect(s.exists('profile-photo-image')).toBe(false);
+
+  await fillDoctor(s);
+  await s.press('submit-staff');
+  expect(uploadStaffPhoto).not.toHaveBeenCalled();
+  expect(s.onSaved).toHaveBeenCalledWith(CREATED, 'doctor', false);
 });
 
 test('email is optional: left out when empty, checked when given', async () => {
@@ -272,7 +446,9 @@ test('email is optional: left out when empty, checked when given', async () => {
 
   await s.type('staff-email', 'pooja@');
   await s.press('submit-staff');
-  expect(s.errorOf('email')).toBe('Check the email address, or leave it empty.');
+  expect(s.errorOf('email')).toBe(
+    'Check the email address, or leave it empty.',
+  );
   expect(createStaff).not.toHaveBeenCalled();
 
   await s.type('staff-email', '  ');

@@ -130,6 +130,12 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
     updateUser({ name: me.fullName, email: me.email });
     setEditing(false);
   };
+  const photoChanged = (photoPath: string | null) =>
+    setState(s =>
+      s.status === 'ready' && !isPatientMe(s.me)
+        ? { ...s, me: { ...s.me, photoPath } }
+        : s,
+    );
 
   return (
     <View style={styles.screen}>
@@ -168,6 +174,7 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
             size={56}
             background={avatar.bg}
             color={avatar.fg}
+            photo={staffMe?.photoPath}
           />
           <View style={styles.identityText}>
             <Text style={styles.name} numberOfLines={1}>
@@ -281,6 +288,7 @@ export default function ProfileScreen({ onBack, onAddStaff }: Props) {
           me={staffMe}
           onClose={() => setEditing(false)}
           onSaved={saved}
+          onPhoto={photoChanged}
         />
       ) : null}
     </View>

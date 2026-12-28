@@ -35,6 +35,8 @@ export type StaffMe = {
   role: ApiRole;
   facility: { id: number; name: string } | null;
   fullName: string;
+  /** Profile photo; null or missing: none. */
+  photoPath?: string | null;
   email: string | null;
   phone: string | null;
   employeeId: string | null;
@@ -46,6 +48,8 @@ export type StaffMe = {
     specialization: string | null;
     qualification: string | null;
     registrationNo: string | null;
+    /** Years of experience; null when not given. */
+    experienceYears?: number | null;
     opdRoom: string | null;
     consultMinutes: number | null;
     consultationFee: number | null;
@@ -104,6 +108,7 @@ export type OwnProfileUpdate = {
     specialization?: string | null;
     qualification?: string | null;
     registrationNo?: string | null;
+    experienceYears?: number | null;
   };
 };
 

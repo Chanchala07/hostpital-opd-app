@@ -33,6 +33,8 @@ export type DeskPatient = {
 export type DoctorQueue = {
   id: number;
   name: string;
+  /** Profile photo; null: initials. */
+  photoPath: string | null;
   room: string;
   availability: { status: DoctorAvailability; label: string };
   done: DeskPatient[];
@@ -91,6 +93,7 @@ export function toDoctorQueue(q: QueueSnapshot): DoctorQueue {
   return {
     id: q.doctor.id,
     name: q.doctor.fullName,
+    photoPath: q.doctor.photoPath ?? null,
     room: q.doctor.opdRoom ?? 'OPD',
     availability: q.doctor.availability,
     done: q.items.filter(c => c.status === 'completed').map(patient),
