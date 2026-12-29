@@ -8,6 +8,7 @@ import type {
   VisitType,
 } from '../../api/booking';
 import type { OpdSessionDto } from '../../api/profile';
+import { experienceLabel } from '../../utils/experience';
 import { formatSlotTime } from '../../utils/format';
 
 /** Quick picks under "What's the problem?" (also sent as symptoms). */
@@ -160,11 +161,42 @@ export function buildReason(tags: string[], text: string): string {
 export const visitTypeFor = (tags: string[]): VisitType =>
   tags.includes('Follow-up') ? 'follow_up' : 'new';
 
+/**
+ * A doctor's experience on their card: "12 years experience",
+ * "1 year experience", "Under 1 year experience" (0); null when not given.
+ */
+export const experienceShown = (years: number | null | undefined) =>
+  years == null
+    ? null
+    : years === 0
+    ? 'Under 1 year experience'
+    : `${experienceLabel(years)} experience`;
+
 /** A clinic and its doctors (the search looks through every clinic). */
 export type ClinicDoctors = { facility: Facility; doctors: PortalDoctor[] };
 
 /** One search result: a doctor at one clinic. */
 export type DoctorMatch = { facility: Facility; doctor: PortalDoctor };
+
+/** A doctor in the search results, with the clinics they matched at. */
+export type DoctorResult = { doctor: PortalDoctor; clinics: DoctorMatch[] };
+
+/**
+ * The search results by doctor: a doctor at two clinics is one result with
+ * both clinics under it. Doctors and clinics keep the order they came in.
+ */
+export const byDoctor = (matches: DoctorMatch[]): DoctorResult[] => {
+  const found = new Map<number, DoctorResult>();
+  matches.forEach(m => {
+    const seen = found.get(m.doctor.id);
+    if (seen) {
+      seen.clinics.push(m);
+    } else {
+      found.set(m.doctor.id, { doctor: m.doctor, clinics: [m] });
+    }
+  });
+  return [...found.values()];
+};
 
 /** "Dr. Sarah-Jane" → "dr sarah jane": lower case, letters and digits only. */
 export const searchable = (text: string) =>

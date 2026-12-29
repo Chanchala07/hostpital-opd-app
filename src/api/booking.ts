@@ -22,6 +22,8 @@ export type PortalDoctor = {
   departmentName: string | null;
   specialization: string | null;
   qualification: string | null;
+  /** Years of experience; null or missing: not given. */
+  experienceYears?: number | null;
   consultationFee: number | null;
   availability: {
     /** available · on_break · late · off */

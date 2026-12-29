@@ -18,6 +18,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
+  Award,
   // Find by problem (disease) is turned off for now: uncomment to bring it back.
   // Baby,
   // Bone,
@@ -72,9 +73,11 @@ import { selfProfile } from '../common/profileDetails';
 import {
   PROBLEM_SUGGESTIONS,
   buildReason,
+  byDoctor,
   dayCaption,
   departmentIdOf,
   departmentsOf,
+  experienceShown,
   findDoctors,
   freeSlots,
   HEALTH_PROBLEMS,
@@ -93,6 +96,7 @@ import {
   type ClinicDoctors,
   type DayPeriod,
   type DoctorMatch,
+  type DoctorResult,
   type HealthProblem,
 } from './bookingHelpers';
 import {
@@ -1684,8 +1688,10 @@ function SearchResults({
       </View>
     );
   }
-  const count = `${matches.length} ${
-    matches.length === 1 ? 'doctor' : 'doctors'
+  // One card per doctor, their clinics under it.
+  const results = byDoctor(matches);
+  const count = `${results.length} ${
+    results.length === 1 ? 'doctor' : 'doctors'
   }`;
   return (
     <View testID="search-results">
@@ -1693,70 +1699,130 @@ function SearchResults({
         {filters
           ? `${count}${filters}`
           : // A search: "4 results found"
-            `${matches.length} ${
-              matches.length === 1 ? 'result' : 'results'
+            `${results.length} ${
+              results.length === 1 ? 'result' : 'results'
             } found`}
       </Text>
-      {matches.map((m, i) => (
-        <DoctorCard
-          key={`${m.facility.id}-${m.doctor.id}`}
-          testID={`result-${m.facility.id}-${m.doctor.id}`}
-          doctor={m.doctor}
-          clinic={m.facility}
-          distance={
-            near && m.facility.id in near.km
-              ? `${distanceLabel(near.km[m.facility.id])} away`
-              : undefined
-          }
+      {results.map((r, i) => (
+        <DoctorResultCard
+          key={r.doctor.id}
+          result={r}
+          near={near}
           palette={avatarPalette[i % avatarPalette.length]}
-          selected={
-            m.facility.id === selected.facilityId &&
-            m.doctor.id === selected.doctorId
-          }
-          onPress={() => onPick(m)}
+          selected={selected}
+          onPick={onPick}
         />
       ))}
     </View>
   );
 }
 
+/**
+ * A doctor found by the search, and under them the clinics where they see
+ * patients: tapping a clinic opens it to book with this doctor.
+ */
+function DoctorResultCard({
+  result: { doctor: d, clinics },
+  near,
+  palette,
+  selected,
+  onPick,
+}: {
+  result: DoctorResult;
+  near: NearMe | null;
+  palette: { bg: string; fg: string };
+  /** The doctor chosen below, marked at their clinic. */
+  selected: { facilityId: number | null; doctorId: number | null };
+  onPick: (match: DoctorMatch) => void;
+}) {
+  return (
+    <View testID={`found-doctor-${d.id}`} style={styles.resultCard}>
+      <View style={styles.resultHead}>
+        <Avatar
+          name={d.fullName}
+          size={44}
+          background={palette.bg}
+          color={palette.fg}
+          photo={d.photoPath}
+        />
+        <View style={styles.flex}>
+          <DoctorAbout doctor={d} />
+        </View>
+      </View>
+      <Text style={styles.resultClinicsLabel}>
+        {clinics.length === 1
+          ? 'Book at'
+          : `Book at one of ${clinics.length} clinics`}
+      </Text>
+      {clinics.map(m => {
+        const on =
+          m.facility.id === selected.facilityId && d.id === selected.doctorId;
+        const away =
+          near && m.facility.id in near.km
+            ? `${distanceLabel(near.km[m.facility.id])} away`
+            : null;
+        const address = [away, addressLine(m.facility)]
+          .filter(Boolean)
+          .join(' · ');
+        return (
+          <Pressable
+            key={m.facility.id}
+            testID={`result-${m.facility.id}-${d.id}`}
+            onPress={() => onPick(m)}
+            style={({ pressed }) => [
+              styles.resultClinic,
+              on && styles.resultClinicOn,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            accessibilityHint={`Book ${d.fullName} at ${m.facility.name}`}
+          >
+            <View style={styles.flex}>
+              <View style={styles.clinicName}>
+                <Building2 size={14} color={colors.primary} />
+                <Text style={styles.clinicText} numberOfLines={1}>
+                  {m.facility.name}
+                </Text>
+              </View>
+              {address ? (
+                <View style={styles.clinicLine}>
+                  <MapPin size={13} color={colors.muted} />
+                  <Text style={styles.addressText} numberOfLines={1}>
+                    {address}
+                  </Text>
+                </View>
+              ) : null}
+              {/* Days and today's status at this clinic. */}
+              <Availability doctor={m.doctor} />
+            </View>
+            <ChevronRight size={20} color={colors.placeholder} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** A doctor in the clinic's list: tap to choose. */
 function DoctorCard({
   doctor: d,
-  clinic,
-  distance,
   palette,
   selected,
   onPress,
-  testID,
 }: {
   doctor: PortalDoctor;
-  /** A search result: shows the clinic, and an arrow to open it. */
-  clinic?: Facility;
-  /** "Near me": "2.5 km away". */
-  distance?: string;
   palette: { bg: string; fg: string };
   selected: boolean;
   onPress: () => void;
-  testID?: string;
 }) {
-  const details = [d.qualification, d.specialization || d.departmentName]
-    .filter(Boolean)
-    .join(' · ');
-  const status = d.availability.status;
-  const address = clinic
-    ? [distance, addressLine(clinic)].filter(Boolean).join(' · ')
-    : '';
   return (
     <Pressable
-      testID={testID ?? `doctor-${d.id}`}
+      testID={`doctor-${d.id}`}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.doctorCard,
-        selected && styles.doctorCardSelected,
-        pressed && clinic && styles.pressed,
-      ]}
-      accessibilityRole={clinic ? 'button' : 'radio'}
-      accessibilityState={clinic ? { selected } : { checked: selected }}
+      style={[styles.doctorCard, selected && styles.doctorCardSelected]}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
     >
       <Avatar
         name={d.fullName}
@@ -1766,49 +1832,59 @@ function DoctorCard({
         photo={d.photoPath}
       />
       <View style={styles.flex}>
-        <Text style={styles.doctorName}>{d.fullName}</Text>
-        {details ? (
-          <Text style={styles.mutedSmall} numberOfLines={1}>
-            {details}
-          </Text>
-        ) : null}
-        <Text
-          style={[
-            styles.availability,
-            status === 'off' && styles.availabilityClosed,
-            (status === 'late' || status === 'on_break') &&
-              styles.availabilityWarn,
-          ]}
-        >
-          {[d.opdDaysLabel, d.availability.label].filter(Boolean).join(' · ')}
-        </Text>
-        {clinic ? (
-          <>
-            <View style={styles.clinicLine}>
-              <Building2 size={13} color={colors.primary} />
-              <Text style={styles.clinicText} numberOfLines={1}>
-                {clinic.name}
-              </Text>
-            </View>
-            {address ? (
-              <View style={styles.clinicLine}>
-                <MapPin size={13} color={colors.muted} />
-                <Text style={styles.addressText} numberOfLines={1}>
-                  {address}
-                </Text>
-              </View>
-            ) : null}
-          </>
-        ) : null}
+        <DoctorAbout doctor={d} />
+        <Availability doctor={d} />
       </View>
-      {clinic ? (
-        <ChevronRight size={20} color={colors.placeholder} />
-      ) : (
-        <View style={[styles.radio, selected && styles.radioOn]}>
-          {selected ? <View style={styles.radioDot} /> : null}
-        </View>
-      )}
+      <View style={[styles.radio, selected && styles.radioOn]}>
+        {selected ? <View style={styles.radioDot} /> : null}
+      </View>
     </Pressable>
+  );
+}
+
+/** Name, qualification · specialty, and years of experience (wrap it in a View). */
+function DoctorAbout({ doctor: d }: { doctor: PortalDoctor }) {
+  const details = [d.qualification, d.specialization || d.departmentName]
+    .filter(Boolean)
+    .join(' · ');
+  const experience = experienceShown(d.experienceYears);
+  return (
+    <>
+      <Text style={styles.doctorName}>{d.fullName}</Text>
+      {details ? (
+        <Text style={styles.mutedSmall} numberOfLines={1}>
+          {details}
+        </Text>
+      ) : null}
+      {experience ? (
+        <View style={styles.experienceLine}>
+          <Award size={13} color={colors.muted} />
+          <Text
+            style={styles.experienceText}
+            numberOfLines={1}
+            testID={`experience-${d.id}`}
+          >
+            {experience}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+/** "Mon–Sat · In OPD": green, orange when late or on a break, grey when off. */
+function Availability({ doctor: d }: { doctor: PortalDoctor }) {
+  const status = d.availability.status;
+  return (
+    <Text
+      style={[
+        styles.availability,
+        status === 'off' && styles.availabilityClosed,
+        (status === 'late' || status === 'on_break') && styles.availabilityWarn,
+      ]}
+    >
+      {[d.opdDaysLabel, d.availability.label].filter(Boolean).join(' · ')}
+    </Text>
   );
 }
 
@@ -2021,6 +2097,13 @@ const styles = StyleSheet.create({
     gap: 5,
     marginTop: 4,
   },
+  experienceLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  experienceText: { flexShrink: 1, fontSize: 13, color: colors.muted },
   clinicText: {
     flexShrink: 1,
     fontSize: 13,
@@ -2118,6 +2201,39 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
     backgroundColor: colors.selectedSoft,
   },
+  // A search result: the doctor, then their clinics to tap.
+  resultCard: {
+    padding: 14,
+    marginBottom: 12,
+    borderRadius: RADIUS,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  resultHead: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  resultClinicsLabel: {
+    marginTop: 12,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  resultClinic: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  resultClinicOn: {
+    borderColor: colors.primary,
+    backgroundColor: colors.selectedSoft,
+  },
+  clinicName: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   doctorName: { fontSize: 16, fontWeight: '700', color: colors.text },
   availability: {
     marginTop: 2,

@@ -15,8 +15,10 @@ import * as profileApi from '../src/api/profile';
 import BookAppointmentScreen from '../src/screens/patient/BookAppointmentScreen';
 import {
   buildReason,
+  byDoctor,
   dayCaption,
   departmentsOf,
+  experienceShown,
   findDoctors,
   HEALTH_PROBLEMS,
   keepDayIndex,
@@ -777,9 +779,11 @@ describe('search by doctor or clinic name', () => {
     expect(getDoctors).toHaveBeenCalledWith(1);
     expect(getDoctors).toHaveBeenCalledWith(2);
     expect(s.textIn('search-count')).toBe('1 result found');
-    expect(s.textIn('result-2-8')).toBe(
-      'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
+    // The doctor, then the clinic where they see patients (tap it to book).
+    expect(s.textIn('found-doctor-8')).toBe(
+      'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\nBook at\nLakeview Clinic\nMon–Sat · In OPD',
     );
+    expect(s.textIn('result-2-8')).toBe('Lakeview Clinic\nMon–Sat · In OPD');
     // The form steps aside while the results show.
     expect(s.byId('dept-1')).toBeUndefined();
     expect(s.byId('confirm-booking')).toBeUndefined();
@@ -822,12 +826,74 @@ describe('search by doctor or clinic name', () => {
     expect(s.textIn('doctor-4')).toMatch(/^RM\nDr\. Rajesh Mehta\n/);
 
     await s.type('booking-search', 'meera');
-    expect(photoIn('result-2-8')).toEqual({
+    expect(photoIn('found-doctor-8')).toEqual({
       uri: `${API_BASE_URL}${path(8)}`,
     });
-    expect(s.textIn('result-2-8')).toBe(
-      'Dr. Meera Iyer\nMBBS, MD · Dermatology\nMon–Sat · In OPD\nLakeview Clinic',
+    expect(s.textIn('found-doctor-8')).toMatch(/^Dr\. Meera Iyer\n/);
+  });
+
+  test("a doctor's experience shows on their card, in the list and in search", async () => {
+    getDoctors.mockImplementation(async (fid: number) =>
+      fid === 2
+        ? [{ ...LAKEVIEW_DOCTORS[0], experienceYears: 1 }, LAKEVIEW_DOCTORS[1]]
+        : [
+            { ...DOCTORS[0], experienceYears: 12 },
+            { ...DOCTORS[1], experienceYears: null }, // not given
+            DOCTORS[2], // an older server: no field
+          ],
     );
+    const s = await renderBooking();
+
+    expect(s.textIn('doctor-2')).toBe(
+      'SJ\nDr. Sarah Johnson\nMBBS, MD · Internal Medicine\n12 years experience\nMon–Sat · In OPD',
+    );
+    expect(s.byId('experience-4')).toBeUndefined();
+    expect(s.textIn('doctor-4')).not.toMatch(/experience/);
+    expect(s.byId('experience-6')).toBeUndefined();
+
+    await s.type('booking-search', 'meera');
+    expect(s.textIn('found-doctor-8')).toBe(
+      'MI\nDr. Meera Iyer\nMBBS, MD · Dermatology\n1 year experience\nBook at\nLakeview Clinic\nMon–Sat · In OPD',
+    );
+  });
+
+  test('a doctor at two clinics shows once, with both clinics; tapping one books there', async () => {
+    // Dr. Mehta also sees patients at Lakeview, on other days.
+    const atLakeview = doctor({
+      id: 4,
+      fullName: 'Dr. Rajesh Mehta',
+      specialization: null,
+      opdDaysLabel: 'Tue, Thu',
+      schedule: sessions([2, 4]),
+    });
+    getDoctors.mockImplementation(async (fid: number) =>
+      fid === 2 ? [...LAKEVIEW_DOCTORS, atLakeview] : DOCTORS,
+    );
+    const s = await renderBooking();
+
+    await s.type('booking-search', 'rajesh');
+    expect(s.textIn('search-count')).toBe('1 result found');
+    expect(s.allText().split('Dr. Rajesh Mehta').length - 1).toBe(1);
+    // Each clinic with his days and today's status there.
+    expect(s.textIn('found-doctor-4')).toBe(
+      [
+        'RM',
+        'Dr. Rajesh Mehta',
+        'MBBS, MD · General Medicine',
+        'Book at one of 2 clinics',
+        'Sunrise Clinic',
+        'Pune',
+        'Mon, Wed, Fri · Late 15 min',
+        'Lakeview Clinic',
+        'Tue, Thu · In OPD',
+      ].join('\n'),
+    );
+
+    await s.press('result-2-4');
+    expect(s.textIn('facility-select')).toBe('Lakeview Clinic');
+    expect(s.byId('doctor-4').props.accessibilityState.checked).toBe(true);
+    expect(getSlots).toHaveBeenCalledWith(4, 2, '2026-10-15');
+    expect(s.summary()).toMatch(/^Dr\. Rajesh Mehta · /);
   });
 
   test("a clinic's name lists its doctors; no match says so; clearing keeps the picks", async () => {
@@ -1147,5 +1213,34 @@ describe('booking helpers', () => {
     );
     expect(visitTypeFor(['Fever'])).toBe('new');
     expect(visitTypeFor(['Follow-up'])).toBe('follow_up');
+  });
+
+  test('search results by doctor: one per doctor, their clinics in order', () => {
+    const lakeview = {
+      id: 2,
+      name: 'Lakeview Clinic',
+      city: null,
+      address: null,
+    };
+    const [sarah, rajesh] = DOCTORS;
+    expect(
+      byDoctor([
+        { facility: SUNRISE, doctor: rajesh },
+        { facility: SUNRISE, doctor: sarah },
+        { facility: lakeview, doctor: rajesh },
+      ]).map(r => [r.doctor.id, r.clinics.map(c => c.facility.id)]),
+    ).toEqual([
+      [4, [1, 2]],
+      [2, [1]],
+    ]);
+    expect(byDoctor([])).toEqual([]);
+  });
+
+  test('experience on a doctor card', () => {
+    expect(experienceShown(12)).toBe('12 years experience');
+    expect(experienceShown(1)).toBe('1 year experience');
+    expect(experienceShown(0)).toBe('Under 1 year experience');
+    expect(experienceShown(null)).toBeNull();
+    expect(experienceShown(undefined)).toBeNull();
   });
 });
