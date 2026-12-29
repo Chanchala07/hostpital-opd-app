@@ -51,8 +51,11 @@ export type NewStaff =
         specialization: string;
         qualification: string;
         registrationNo: string;
+        /** Years of experience (optional). */
+        experienceYears?: number;
         departmentId: number;
-        opdRoom: string;
+        /** Optional: left out for none. */
+        opdRoom?: string;
         consultationFee: number;
         schedule: OpdSession[];
       };

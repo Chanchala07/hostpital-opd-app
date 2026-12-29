@@ -1,7 +1,10 @@
 // Search box, filter chips and tags shared by list screens (Patients, Tokens).
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,30 +16,56 @@ import {
 import { Search, X } from 'lucide-react-native';
 import { colors } from '../theme/colors';
 
+/** How long each word of a rolling placeholder stays, and its roll (ms). */
+const ROLL_EVERY_MS = 2200;
+const ROLL_MS = 350;
+/** One line of placeholder text (the rolling window's height). */
+const LINE = 20;
+
 export function SearchBox({
   value,
   onChangeText,
   placeholder,
   testID,
+  rollingWords,
+  rollingPrefix = 'Search for',
 }: {
   value: string;
   onChangeText: (text: string) => void;
+  /** Also what screen readers say, and the still text when motion is reduced. */
   placeholder: string;
   testID: string;
+  /**
+   * "Search for doctor" → "clinic" → "area": `rollingPrefix` stays, these
+   * words roll up in turn while the box is empty.
+   */
+  rollingWords?: string[];
+  rollingPrefix?: string;
 }) {
+  const rolling = !!rollingWords && rollingWords.length > 0;
   return (
     <View style={styles.searchBox}>
       <Search size={18} color={colors.muted} />
-      <TextInput
-        testID={testID}
-        style={styles.searchInput}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.placeholder}
-        autoCorrect={false}
-        returnKeyType="search"
-      />
+      <View style={styles.searchField}>
+        <TextInput
+          testID={testID}
+          style={styles.searchInput}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={rolling ? '' : placeholder}
+          placeholderTextColor={colors.placeholder}
+          accessibilityLabel={placeholder}
+          autoCorrect={false}
+          returnKeyType="search"
+        />
+        {rolling && !value ? (
+          <RollingPlaceholder
+            prefix={rollingPrefix}
+            words={rollingWords}
+            still={placeholder}
+          />
+        ) : null}
+      </View>
       {value ? (
         <Pressable
           testID="clear-search"
@@ -48,6 +77,104 @@ export function SearchBox({
           <X size={18} color={colors.muted} />
         </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * The placeholder that rolls: "Search for" stays, the word after it slides
+ * up to the next one every couple of seconds (and round again). Drawn over
+ * the empty box; taps go through to it. With "reduce motion" on, it stands
+ * still: the plain placeholder.
+ */
+function RollingPlaceholder({
+  prefix,
+  words,
+  still,
+}: {
+  prefix: string;
+  words: string[];
+  /** Shown instead when motion is reduced. */
+  still: string;
+}) {
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const offset = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(on => alive && setReduceMotion(on))
+      .catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduceMotion,
+    );
+    return () => {
+      alive = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reduceMotion || words.length < 2) {
+      return;
+    }
+    // A short roll now and then (no animation runs in between). The first
+    // word is repeated at the end, so the last roll lands on the same
+    // picture as the start, and it jumps back there unseen.
+    let step = 0;
+    const timer = setInterval(() => {
+      step += 1;
+      const landed = step;
+      Animated.timing(offset, {
+        toValue: -landed * LINE,
+        duration: ROLL_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished && landed === words.length) {
+          step = 0;
+          offset.setValue(0);
+        }
+      });
+    }, ROLL_EVERY_MS);
+    return () => {
+      clearInterval(timer);
+      offset.stopAnimation();
+      offset.setValue(0);
+    };
+  }, [reduceMotion, words.length, offset]);
+
+  return (
+    <View
+      testID="rolling-placeholder"
+      style={styles.rolling}
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+    >
+      {reduceMotion ? (
+        <Text style={styles.rollingText} numberOfLines={1}>
+          {still}
+        </Text>
+      ) : (
+        <>
+          <Text style={styles.rollingText}>{`${prefix} `}</Text>
+          <View style={styles.rollingWindow}>
+            <Animated.View style={{ transform: [{ translateY: offset }] }}>
+              {[...words, words[0]].map((word, i) => (
+                <Text
+                  key={i}
+                  style={[styles.rollingText, styles.rollingWord]}
+                  numberOfLines={1}
+                >
+                  {word}
+                </Text>
+              ))}
+            </Animated.View>
+          </View>
+        </>
+      )}
     </View>
   );
 }
@@ -239,13 +366,28 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     paddingHorizontal: 14,
   },
+  searchField: { flex: 1, height: '100%', justifyContent: 'center' },
   searchInput: {
     flex: 1,
     height: '100%',
+    // No side padding: typed text starts where the rolling placeholder does.
+    paddingHorizontal: 0,
     paddingVertical: 0,
     fontSize: 15,
     color: colors.text,
   },
+  rolling: {
+    ...StyleSheet.absoluteFill,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rollingText: {
+    fontSize: 15,
+    lineHeight: LINE,
+    color: colors.placeholder,
+  },
+  rollingWindow: { height: LINE, overflow: 'hidden' },
+  rollingWord: { height: LINE, fontWeight: '600' },
   chipRow: { gap: 8 },
   chip: {
     flexDirection: 'row',

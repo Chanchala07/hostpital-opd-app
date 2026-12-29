@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -13,8 +14,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Info, X } from 'lucide-react-native';
 import { ApiError } from '../../api/client';
 import { updateMyProfile, type StaffMe } from '../../api/profile';
+import {
+  removeStaffPhoto,
+  staffPhotoUri,
+  uploadStaffPhoto,
+} from '../../api/staffPhotos';
 import { Field, Input } from '../../components/FormControls';
+import ProfilePhotoField from '../../components/ProfilePhotoField';
 import { colors } from '../../theme/colors';
+import type { CameraPhoto } from '../../utils/camera';
+import { experienceInput } from '../../utils/experience';
 import {
   PROFILE_LIMITS,
   formFromMe,
@@ -29,17 +38,20 @@ import { formatMobile } from './profileDetails';
  * Doctor / assistant: edit your own name and email (doctors also their
  * specialization, qualification and registration no.). Always the signed-in
  * account; the mobile, employee ID and clinic settings stay with the admin.
+ * The photo is saved as soon as it is picked (`onPhoto`), apart from Save.
  */
 export default function EditProfileSheet({
   visible,
   me,
   onClose,
   onSaved,
+  onPhoto,
 }: {
   visible: boolean;
   me: StaffMe;
   onClose: () => void;
   onSaved: (me: StaffMe) => void;
+  onPhoto: (photoPath: string | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const isDoctor = me.role === 'doctor';
@@ -47,6 +59,9 @@ export default function EditProfileSheet({
   const [errors, setErrors] = useState<EditProfileErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The picked photo, shown while it uploads.
+  const [uploading, setUploading] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   // Start from the saved details every time the sheet opens.
   useEffect(() => {
@@ -64,10 +79,46 @@ export default function EditProfileSheet({
   };
 
   const close = () => {
-    if (!saving) {
+    if (!saving && !photoBusy) {
       onClose();
     }
   };
+
+  const changePhoto = async (photo: CameraPhoto) => {
+    setUploading(photo.uri);
+    setPhotoBusy(true);
+    try {
+      onPhoto((await uploadStaffPhoto(me.id, photo.base64)).photoPath);
+    } catch (e) {
+      Alert.alert(
+        'Photo not saved',
+        e instanceof Error ? e.message : 'Please try again.',
+      );
+    }
+    setUploading(null);
+    setPhotoBusy(false);
+  };
+  const removePhoto = () =>
+    Alert.alert('Remove your photo?', 'Your initials are shown instead.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          setPhotoBusy(true);
+          try {
+            await removeStaffPhoto(me.id);
+            onPhoto(null);
+          } catch (e) {
+            Alert.alert(
+              'Photo not removed',
+              e instanceof Error ? e.message : 'Please try again.',
+            );
+          }
+          setPhotoBusy(false);
+        },
+      },
+    ]);
 
   const save = async () => {
     const found = validateEditProfile(form, isDoctor);
@@ -145,6 +196,19 @@ export default function EditProfileSheet({
             contentContainerStyle={styles.body}
             keyboardShouldPersistTaps="handled"
           >
+            <ProfilePhotoField
+              uri={
+                uploading ?? (me.photoPath ? staffPhotoUri(me.photoPath) : null)
+              }
+              onPick={changePhoto}
+              onRemove={removePhoto}
+              hint={
+                isDoctor
+                  ? 'Patients see it when they book. Saved at once.'
+                  : 'Saved at once.'
+              }
+              busy={photoBusy || saving}
+            />
             {field('fullName', 'Full name', {
               autoCapitalize: 'words',
               autoComplete: 'name',
@@ -167,6 +231,11 @@ export default function EditProfileSheet({
                 {field('registrationNo', 'Registration no.', {
                   autoCapitalize: 'characters',
                   placeholder: 'Medical council registration no.',
+                })}
+                {field('experience', 'Experience (years)', {
+                  keyboardType: 'number-pad',
+                  placeholder: 'e.g. 12',
+                  onChangeText: t => set('experience')(experienceInput(t)),
                 })}
               </>
             ) : null}

@@ -101,6 +101,8 @@ export type QueueSnapshot = {
     id: number;
     facilityId: number;
     fullName: string;
+    /** Profile photo; null or missing: none. */
+    photoPath?: string | null;
     departmentName: string | null;
     opdRoom: string | null;
     consultMinutes: number;

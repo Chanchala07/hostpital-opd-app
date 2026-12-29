@@ -3,11 +3,13 @@
  */
 
 import React from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, Text, type AlertButton } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError } from '../src/api/client';
+import { API_BASE_URL } from '../src/api/config';
 import * as profileApi from '../src/api/profile';
+import * as photoApi from '../src/api/staffPhotos';
 import { AuthContext } from '../src/auth/AuthContext';
 import type { User } from '../src/auth/types';
 import ProfileScreen from '../src/screens/common/ProfileScreen';
@@ -22,14 +24,29 @@ import {
   scheduleRows,
   toProfileDetails,
 } from '../src/screens/common/profileDetails';
+import * as camera from '../src/utils/camera';
 
 jest.mock('../src/api/profile', () => ({
   ...jest.requireActual('../src/api/profile'),
   getMyProfile: jest.fn(),
   updateMyProfile: jest.fn(),
 }));
+jest.mock('../src/api/staffPhotos', () => ({
+  ...jest.requireActual('../src/api/staffPhotos'),
+  uploadStaffPhoto: jest.fn(),
+  removeStaffPhoto: jest.fn(),
+}));
+jest.mock('../src/utils/camera', () => ({
+  ...jest.requireActual('../src/utils/camera'),
+  takePhoto: jest.fn(),
+  choosePhoto: jest.fn(),
+}));
 const getMyProfile = profileApi.getMyProfile as jest.Mock;
 const updateMyProfile = profileApi.updateMyProfile as jest.Mock;
+const uploadStaffPhoto = photoApi.uploadStaffPhoto as jest.Mock;
+const removeStaffPhoto = photoApi.removeStaffPhoto as jest.Mock;
+const takePhoto = camera.takePhoto as jest.Mock;
+const choosePhoto = camera.choosePhoto as jest.Mock;
 
 const metrics = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -83,6 +100,7 @@ const DOCTOR_ME: profileApi.StaffMe = {
     specialization: 'Internal Medicine',
     qualification: 'MBBS, MD (Medicine)',
     registrationNo: 'MMC-2011-48213',
+    experienceYears: 14,
     opdRoom: 'Room 103',
     consultMinutes: 15,
     consultationFee: 500,
@@ -142,6 +160,10 @@ const PATIENT_ME: profileApi.PatientMe = {
 beforeEach(() => {
   getMyProfile.mockReset();
   updateMyProfile.mockReset();
+  uploadStaffPhoto.mockReset();
+  removeStaffPhoto.mockReset().mockResolvedValue({ photoPath: null });
+  takePhoto.mockReset();
+  choosePhoto.mockReset();
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -220,6 +242,8 @@ test('doctor: work, OPD (fee + grouped schedule) and contact from the API', asyn
       'MBBS, MD (Medicine)',
       'Registration no.',
       'MMC-2011-48213',
+      'Experience',
+      '14 years',
       'Employee ID',
       'EMP-1021',
     ].join('\n'),
@@ -368,6 +392,135 @@ test('doctor edits their own name, email and professional details', async () => 
     name: 'Dr. Sarah J. Johnson',
     email: 'sarah.johnson@swapinfotech.com',
   });
+});
+
+test('doctor changes or clears their years of experience', async () => {
+  getMyProfile.mockResolvedValue(DOCTOR_ME);
+  const s = await renderProfile(DOCTOR);
+  await s.press('edit-profile');
+  expect(s.byId('edit-experience').props.value).toBe('14');
+
+  // digits only, at most 70
+  await s.type('edit-experience', '8o');
+  expect(s.byId('edit-experience').props.value).toBe('8');
+  await s.type('edit-experience', '80');
+  await s.press('edit-save');
+  expect(s.byId('error-experience').props.children).toBe(
+    'Experience must be at most 70 years',
+  );
+  expect(updateMyProfile).not.toHaveBeenCalled();
+
+  updateMyProfile.mockResolvedValue({
+    ...DOCTOR_ME,
+    doctor: { ...DOCTOR_ME.doctor!, experienceYears: 15 },
+  });
+  await s.type('edit-experience', '15');
+  await s.press('edit-save');
+  expect(updateMyProfile).toHaveBeenCalledWith({
+    doctor: { experienceYears: 15 },
+  });
+  expect(s.section('Work')).toContain('Experience\n15 years');
+
+  // cleared: sent as null
+  updateMyProfile.mockResolvedValue({
+    ...DOCTOR_ME,
+    doctor: { ...DOCTOR_ME.doctor!, experienceYears: null },
+  });
+  await s.press('edit-profile');
+  await s.type('edit-experience', '');
+  await s.press('edit-save');
+  expect(updateMyProfile).toHaveBeenLastCalledWith({
+    doctor: { experienceYears: null },
+  });
+});
+
+const KEY = 'a1'.repeat(16);
+const PHOTO = { uri: 'file:///cache/me.jpg', base64: 'bWU=' };
+
+/** Taps a button of the alert that `open` shows; returns the later alerts. */
+async function alertButton(open: () => Promise<void>, button: string) {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await open();
+  const buttons = alert.mock.calls[0][2] as AlertButton[];
+  await ReactTestRenderer.act(async () => {
+    await buttons.find(b => b.text === button)?.onPress?.();
+  });
+  const later = alert.mock.calls.slice(1);
+  alert.mockRestore();
+  return { buttons: buttons.map(b => b.text), later };
+}
+
+test('doctor changes their own photo from Edit profile: saved at once', async () => {
+  getMyProfile.mockResolvedValue(DOCTOR_ME); // no photo yet: initials
+  const s = await renderProfile(DOCTOR);
+  expect(s.byId('avatar-photo')).toBeUndefined();
+
+  await s.press('edit-profile');
+  expect(s.allText()).toMatch(
+    /Profile photo\nPatients see it when they book\. Saved at once\.\nAdd photo/,
+  );
+  takePhoto.mockResolvedValue(PHOTO);
+  uploadStaffPhoto.mockResolvedValue({
+    photoPath: `/public/staff-photos/${DOCTOR_ME.id}/${KEY}`,
+  });
+  const chosen = await alertButton(
+    () => s.press('profile-photo-add'),
+    'Take photo',
+  );
+  expect(chosen.buttons).toEqual([
+    'Take photo',
+    'Choose from gallery',
+    'Cancel',
+  ]);
+  expect(takePhoto).toHaveBeenCalledWith({
+    maxSide: camera.PROFILE_PHOTO_SIDE,
+  });
+  expect(uploadStaffPhoto).toHaveBeenCalledWith(DOCTOR_ME.id, PHOTO.base64);
+  expect(updateMyProfile).not.toHaveBeenCalled(); // not part of Save
+
+  const uri = `${API_BASE_URL}/public/staff-photos/${DOCTOR_ME.id}/${KEY}`;
+  expect(s.byId('avatar-photo').props.source).toEqual({ uri });
+  expect(s.byId('profile-photo-image').props.source).toEqual({ uri });
+
+  // An image that can't be loaded shows the initials instead.
+  await ReactTestRenderer.act(async () => {
+    s.byId('avatar-photo').props.onError();
+  });
+  expect(s.byId('avatar-photo')).toBeUndefined();
+
+  // Remove asks first.
+  const removed = await alertButton(
+    () => s.press('profile-photo-remove'),
+    'Remove',
+  );
+  expect(removed.buttons).toEqual(['Cancel', 'Remove']);
+  expect(removeStaffPhoto).toHaveBeenCalledWith(DOCTOR_ME.id);
+  expect(s.byId('profile-photo-image')).toBeUndefined();
+  expect(s.allText()).toMatch(/Add photo/);
+});
+
+test('assistant: a photo that cannot be uploaded is reported and the old one stays', async () => {
+  getMyProfile.mockResolvedValue({
+    ...ASSISTANT_ME,
+    photoPath: `/public/staff-photos/${ASSISTANT_ME.id}/${KEY}`,
+  });
+  const s = await renderProfile(ASSISTANT);
+  const uri = `${API_BASE_URL}/public/staff-photos/${ASSISTANT_ME.id}/${KEY}`;
+  expect(s.byId('avatar-photo').props.source).toEqual({ uri });
+
+  await s.press('edit-profile');
+  expect(s.allText()).toMatch(
+    /Profile photo\nSaved at once\.\nChange photo\nRemove/,
+  );
+  choosePhoto.mockResolvedValue(PHOTO);
+  uploadStaffPhoto.mockRejectedValue(new Error('Photo too large'));
+  const { later } = await alertButton(
+    () => s.press('profile-photo-add'),
+    'Choose from gallery',
+  );
+  expect(later).toEqual([['Photo not saved', 'Photo too large']]);
+  expect(s.byId('avatar-photo').props.source).toEqual({ uri });
+  expect(s.byId('profile-photo-image').props.source).toEqual({ uri });
 });
 
 test('assistant edits name and email; problems are shown on the form', async () => {

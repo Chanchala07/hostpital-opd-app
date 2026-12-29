@@ -303,6 +303,7 @@ export default function AssistantDashboardScreen({ navigation }: Props) {
                     size={40}
                     background={avatar.bg}
                     color={avatar.fg}
+                    photo={d.photoPath}
                   />
                   <View style={styles.flex}>
                     <Text style={styles.itemName} numberOfLines={1}>

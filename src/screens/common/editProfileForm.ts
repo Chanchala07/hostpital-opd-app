@@ -1,7 +1,13 @@
 // The Edit profile form for doctors and assistants (PATCH /auth/me):
-// name, email and, for doctors, specialization / qualification / registration no.
+// name, email and, for doctors, specialization / qualification / registration
+// no. / years of experience.
 
 import type { OwnProfileUpdate, StaffMe } from '../../api/profile';
+import {
+  experienceError,
+  experienceText,
+  experienceValue,
+} from '../../utils/experience';
 
 export type EditProfileForm = {
   fullName: string;
@@ -9,6 +15,8 @@ export type EditProfileForm = {
   specialization: string;
   qualification: string;
   registrationNo: string;
+  /** Years, digits only ("" = not given). */
+  experience: string;
 };
 
 export type EditProfileErrors = Partial<Record<keyof EditProfileForm, string>>;
@@ -20,6 +28,7 @@ export const PROFILE_LIMITS: Record<keyof EditProfileForm, number> = {
   specialization: 100,
   qualification: 120,
   registrationNo: 60,
+  experience: 2,
 };
 
 const DOCTOR_FIELDS = [
@@ -37,6 +46,7 @@ export function formFromMe(me: StaffMe): EditProfileForm {
     specialization: me.doctor?.specialization ?? '',
     qualification: me.doctor?.qualification ?? '',
     registrationNo: me.doctor?.registrationNo ?? '',
+    experience: experienceText(me.doctor?.experienceYears),
   };
 }
 
@@ -60,6 +70,9 @@ export function validateEditProfile(
     if (!errors[key] && form[key].trim().length > PROFILE_LIMITS[key]) {
       errors[key] = `At most ${PROFILE_LIMITS[key]} characters`;
     }
+  }
+  if (isDoctor && experienceError(form.experience)) {
+    errors.experience = experienceError(form.experience);
   }
   return errors;
 }
@@ -89,6 +102,9 @@ export function profileChanges(
       if (value !== before[key]) {
         doctor[key] = value || null;
       }
+    }
+    if (after.experience.trim() !== before.experience) {
+      doctor.experienceYears = experienceValue(after.experience.trim());
     }
     if (Object.keys(doctor).length > 0) {
       changes.doctor = doctor;

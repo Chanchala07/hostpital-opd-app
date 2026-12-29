@@ -21,12 +21,11 @@ const onTokenRefresh = fcm.onTokenRefresh as jest.Mock;
 const onMessage = fcm.onMessage as jest.Mock;
 const getInitialNotification = fcm.getInitialNotification as jest.Mock;
 
-
 const UP_NEXT = {
   messageId: 'm1',
   notification: {
     title: 'Your turn is next',
-    body: "Your turn is next (token A-13). Please proceed to the doctor's cabin · Dr. Sarah Johnson · Room 103.",
+    body: "Your turn is next (token A-13). Please proceed to the doctor's room · Dr. Sarah Johnson.",
   },
   data: { type: 'up_next', appointmentId: '13', token: 'A-13' },
 };

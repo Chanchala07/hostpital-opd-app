@@ -21,6 +21,7 @@ import {
   type CreatedStaff,
   type StaffFormOptions,
 } from '../../api/staff';
+import { uploadStaffPhoto } from '../../api/staffPhotos';
 import {
   Card,
   Field,
@@ -30,8 +31,11 @@ import {
   formStyles,
 } from '../../components/FormControls';
 import { SegmentedTabs } from '../../components/ListControls';
+import ProfilePhotoField from '../../components/ProfilePhotoField';
 import SelectSheet, { type SelectOption } from '../../components/SelectSheet';
 import { colors } from '../../theme/colors';
+import type { CameraPhoto } from '../../utils/camera';
+import { experienceInput } from '../../utils/experience';
 import { formatSlotTime } from '../../utils/format';
 import {
   CONFLICT_FIELDS,
@@ -51,7 +55,12 @@ import {
 
 type Props = {
   onClose: () => void;
-  onSaved: (result: CreatedStaff, role: StaffRole) => void;
+  /** `photoFailed`: they were added, but the photo could not be uploaded. */
+  onSaved: (
+    result: CreatedStaff,
+    role: StaffRole,
+    photoFailed: boolean,
+  ) => void;
 };
 
 type Picker =
@@ -94,6 +103,8 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  // Uploaded once the staff member is created.
+  const [photo, setPhoto] = useState<CameraPhoto | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const sectionY = useRef<Partial<Record<SectionKey, number>>>({});
 
@@ -117,7 +128,8 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
   }, [load]);
 
   const dirty =
-    form != null && JSON.stringify(form) !== JSON.stringify(startForm);
+    (form != null && JSON.stringify(form) !== JSON.stringify(startForm)) ||
+    photo != null;
 
   const close = () => {
     if (!dirty || submitting) {
@@ -246,7 +258,16 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
     setSubmitting(true);
     try {
       const result = await createStaff(toNewStaff(form));
-      onSaved(result, form.role);
+      // They exist now: a failed upload must not offer to create them again.
+      let photoFailed = false;
+      if (photo) {
+        try {
+          await uploadStaffPhoto(result.staff.id, photo.base64);
+        } catch {
+          photoFailed = true;
+        }
+      }
+      onSaved(result, form.role, photoFailed);
     } catch (e) {
       const field = e instanceof ApiError ? CONFLICT_FIELDS[e.code] : undefined;
       if (field && e instanceof ApiError) {
@@ -341,6 +362,17 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
 
           {/* Who */}
           <Card title="Personal details" {...track('person')}>
+            <ProfilePhotoField
+              uri={photo?.uri ?? null}
+              onPick={setPhoto}
+              onRemove={() => setPhoto(null)}
+              hint={
+                isDoctor
+                  ? 'Optional. Patients see it when they book.'
+                  : 'Optional. Shown on their profile.'
+              }
+              busy={submitting}
+            />
             <Field
               label="Full name"
               required
@@ -490,6 +522,21 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
                     invalid={!!errors.registrationNo}
                   />
                 </Field>
+                <Field
+                  label="Experience (years)"
+                  error={errors.experience}
+                  id="experience"
+                >
+                  <Input
+                    testID="experience"
+                    value={form.experience}
+                    onChangeText={t => set('experience', experienceInput(t))}
+                    placeholder="Optional, e.g. 12"
+                    keyboardType="number-pad"
+                    maxLength={2}
+                    invalid={!!errors.experience}
+                  />
+                </Field>
               </Card>
 
               <Card title="Clinic details" {...track('clinic')}>
@@ -507,17 +554,12 @@ export default function AddStaffScreen({ onClose, onSaved }: Props) {
                     invalid={!!errors.departmentId}
                   />
                 </Field>
-                <Field
-                  label="OPD room"
-                  required
-                  error={errors.opdRoom}
-                  id="opdRoom"
-                >
+                <Field label="OPD room" error={errors.opdRoom} id="opdRoom">
                   <Input
                     testID="opd-room"
                     value={form.opdRoom}
                     onChangeText={t => set('opdRoom', t)}
-                    placeholder="e.g. Room 112"
+                    placeholder="Optional, e.g. Room 112"
                     maxLength={30}
                     invalid={!!errors.opdRoom}
                   />

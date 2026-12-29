@@ -1,6 +1,7 @@
 // Form state, options and validation for "Add staff member" (doctor or assistant).
 
 import type { NewStaff, StaffFormOptions } from '../../api/staff';
+import { experienceError } from '../../utils/experience';
 import { isValidEmail } from '../../utils/validation';
 
 export type StaffRole = 'doctor' | 'assistant';
@@ -25,6 +26,8 @@ export type AddStaffForm = {
   specialization: string;
   qualification: string;
   registrationNo: string;
+  /** Years, optional: digits only. */
+  experience: string;
   departmentId: number | null;
   opdRoom: string;
   fee: string;
@@ -66,6 +69,7 @@ export function initialForm(options: StaffFormOptions): AddStaffForm {
     specialization: '',
     qualification: '',
     registrationNo: '',
+    experience: '',
     departmentId: null,
     opdRoom: '',
     fee: '',
@@ -132,10 +136,13 @@ export function validateStaff(form: AddStaffForm): StaffErrors {
       errors,
       'registrationNo',
     );
+    const experience = experienceError(form.experience);
+    if (experience) {
+      errors.experience = `${experience}.`;
+    }
     if (form.departmentId == null) {
       errors.departmentId = 'Choose a department.';
     }
-    required(form.opdRoom, 'Enter the OPD room.', errors, 'opdRoom');
     const fee = Number(form.fee);
     if (!form.fee || !(fee >= 0 && fee <= 100000)) {
       errors.fee = 'Enter the fee (₹0–1,00,000).';
@@ -181,8 +188,10 @@ export function toNewStaff(form: AddStaffForm): NewStaff {
       specialization: form.specialization.trim(),
       qualification: form.qualification.trim(),
       registrationNo: form.registrationNo.trim(),
+      ...(form.experience ? { experienceYears: Number(form.experience) } : {}),
       departmentId: form.departmentId ?? 0,
-      opdRoom: form.opdRoom.trim(),
+      // Optional: left out when empty (patients are told to go to the doctor's room).
+      ...(form.opdRoom.trim() ? { opdRoom: form.opdRoom.trim() } : {}),
       consultationFee: Number(form.fee),
       schedule: form.schedule.flatMap((day, weekday) =>
         day.open

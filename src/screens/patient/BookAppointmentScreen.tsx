@@ -18,20 +18,23 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
-  Baby,
-  Bone,
+  // Find by problem (disease) is turned off for now: uncomment to bring it back.
+  // Baby,
+  // Bone,
   Building2,
   CalendarCheck,
   CalendarDays,
   ChevronRight,
-  Ear,
+  // Ear,
+  LocateFixed,
+  MapPin,
   SearchX,
-  Sparkles,
-  Stethoscope,
-  Thermometer,
-  Venus,
+  // Sparkles,
+  // Stethoscope,
+  // Thermometer,
+  // Venus,
   X,
-  type LucideIcon,
+  // type LucideIcon,
 } from 'lucide-react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
@@ -92,6 +95,23 @@ import {
   type DoctorMatch,
   type HealthProblem,
 } from './bookingHelpers';
+import {
+  findMe,
+  hasLocationPermission,
+  LocationError,
+  locationSupported,
+  openAppSettings,
+  openLocationSettings,
+  type CurrentPlace,
+  type LocationProblem,
+} from '../../utils/location';
+import {
+  addressLine,
+  distanceLabel,
+  findNear,
+  NEAR_KM,
+  type NearMe,
+} from './places';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookAppointment'>;
 
@@ -99,6 +119,13 @@ type Load<T> =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'ready'; data: T };
+
+/** "Near me": finding where I am, why it can't, or the clinics near. */
+type NearState =
+  | null
+  | { status: 'loading' }
+  | { status: 'error'; problem: LocationProblem; message: string }
+  | { status: 'ready'; data: NearMe };
 
 type DayEntry = {
   date: Date;
@@ -156,6 +183,12 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   const [query, setQuery] = useState('');
   /** A problem picked under the search box: its doctors are listed. */
   const [problemId, setProblemId] = useState<string | null>(null);
+  /** "Near me": the doctors near where the phone is, nearest first. */
+  const [near, setNear] = useState<NearState>(null);
+  /** Where I am, when known (its name is on the "Near me" chip). */
+  const [here, setHere] = useState<CurrentPlace | null>(null);
+  /** Counts "Near me" taps, so a slow answer after ✕ is ignored. */
+  const nearRun = useRef(0);
   /** Every clinic's doctors, loaded when a search starts. */
   const [directory, setDirectory] = useState<Load<ClinicDoctors[]> | null>(
     null,
@@ -320,10 +353,27 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   }, []);
 
   const problem = HEALTH_PROBLEMS.find(p => p.id === problemId) ?? null;
-  /** Results show instead of the form: something typed, or a problem picked. */
-  const searching = query.trim().length > 0 || problem != null;
   const allClinics =
     account.status === 'ready' ? account.data.facilities : null;
+  /** Results show instead of the form: something typed, or a chip picked. */
+  const searching = query.trim().length > 0 || problem != null || near != null;
+
+  // Location already allowed and on: name the place on the chip ("Near IT
+  // Park"), without asking anything. The list shows only after a tap.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (locationSupported() && (await hasLocationPermission())) {
+        const place = await findMe(false).catch(() => null);
+        if (alive && place) {
+          setHere(current => current ?? place);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
   useEffect(() => {
     if (searching && directory == null && allClinics) {
       loadDirectory(allClinics);
@@ -340,6 +390,8 @@ export default function BookAppointmentScreen({ navigation }: Props) {
   }: DoctorMatch) => {
     setQuery('');
     setProblemId(null);
+    nearRun.current++;
+    setNear(null);
     Keyboard.dismiss();
     setError(null);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -368,11 +420,52 @@ export default function BookAppointmentScreen({ navigation }: Props) {
     showDoctors(list ?? [picked], clinic.id, picked.id);
   };
 
-  /** A problem chip: lists the doctors who treat it (again: back to the form). */
-  const selectProblem = (id: string | null) => {
-    setProblemId(id);
+  // Find by problem (disease) is turned off for now: uncomment to bring it back.
+  // /** A problem chip: lists the doctors who treat it (again: back to the form). */
+  // const selectProblem = (id: string | null) => {
+  //   setProblemId(id);
+  //   Keyboard.dismiss();
+  //   scrollRef.current?.scrollTo({ y: 0, animated: false });
+  // };
+
+  /**
+   * "Near me": asks for location if needed, finds where the phone is and
+   * lists the doctors of the clinics near it, nearest first.
+   */
+  const showNearMe = async () => {
+    const run = ++nearRun.current;
+    setNear({ status: 'loading' });
     Keyboard.dismiss();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+    try {
+      const place = await findMe(true);
+      if (run !== nearRun.current) {
+        return;
+      }
+      setHere(place);
+      const data = await findNear(place, allClinics ?? []);
+      if (run === nearRun.current) {
+        setNear({ status: 'ready', data });
+      }
+    } catch (e) {
+      if (run === nearRun.current) {
+        const code = e instanceof LocationError ? e.code : 'FAILED';
+        setNear({
+          status: 'error',
+          problem: code,
+          message:
+            e instanceof LocationError
+              ? e.message
+              : new LocationError('FAILED').message,
+        });
+      }
+    }
+  };
+
+  /** ✕ on "Near me": back to the form (or the search). */
+  const clearNearMe = () => {
+    nearRun.current++;
+    setNear(null);
   };
 
   // Derived selection
@@ -723,16 +816,32 @@ export default function BookAppointmentScreen({ navigation }: Props) {
             </Text>
           </View>
         </View>
-        {/* Search: any doctor, at any clinic; or by problem */}
+        {/* Search: any doctor, at any clinic; or by location and problem */}
         {canBook ? (
           <>
             <SearchBox
               testID="booking-search"
               value={query}
               onChangeText={setQuery}
-              placeholder="Search doctor, clinic or problem"
+              placeholder="Search doctor, clinic or area"
+              rollingWords={['doctor', 'clinic', 'area']}
             />
-            <ProblemChips value={problemId} onSelect={selectProblem} />
+            <FilterChips
+              nearMe={
+                locationSupported()
+                  ? {
+                      here: here?.name ?? null,
+                      on: near != null,
+                      loading: near?.status === 'loading',
+                      onPress: showNearMe,
+                      onClear: clearNearMe,
+                    }
+                  : null
+              }
+              // Find by problem (disease) is turned off for now: uncomment to bring it back.
+              // problemId={problemId}
+              // onSelectProblem={selectProblem}
+            />
           </>
         ) : null}
       </View>
@@ -774,10 +883,24 @@ export default function BookAppointmentScreen({ navigation }: Props) {
                 ? 'Your account has no patient profile yet. Please add your details before booking.'
                 : 'No clinics are taking bookings right now.'}
             </Text>
+          ) : near?.status === 'loading' ? (
+            <View testID="near-loading" style={styles.busy}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.nearLoadingText}>
+                Finding doctors near you…
+              </Text>
+            </View>
+          ) : near?.status === 'error' ? (
+            <NearProblem
+              problem={near.problem}
+              message={near.message}
+              onRetry={showNearMe}
+            />
           ) : searching ? (
             <SearchResults
               query={query}
               problem={problem}
+              near={near?.status === 'ready' ? near.data : null}
               directory={directory}
               selected={{ facilityId, doctorId }}
               onPick={pickFromSearch}
@@ -1229,6 +1352,64 @@ function Problem({
   );
 }
 
+/**
+ * Why "Near me" can't list doctors, with what fixes it: turn Location on,
+ * allow it (again, or in the app's settings), or try again.
+ */
+function NearProblem({
+  problem,
+  message,
+  onRetry,
+}: {
+  problem: LocationProblem;
+  message: string;
+  onRetry: () => void;
+}) {
+  const fix =
+    problem === 'LOCATION_OFF'
+      ? { label: 'Turn on location', onPress: openLocationSettings }
+      : problem === 'PERMISSION_BLOCKED'
+      ? { label: 'Open settings', onPress: openAppSettings }
+      : null;
+  const retryLabel =
+    problem === 'PERMISSION_DENIED' ? 'Allow location' : 'Try again';
+  return (
+    <View testID="near-error" style={styles.problemBox}>
+      <MapPin size={28} color={colors.placeholder} />
+      <Text style={styles.problemText}>{message}</Text>
+      {fix ? (
+        <Pressable
+          testID="near-fix"
+          onPress={fix.onPress}
+          style={({ pressed }) => [
+            styles.retryButton,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.retryText}>{fix.label}</Text>
+        </Pressable>
+      ) : null}
+      {problem === 'UNAVAILABLE' ? null : (
+        <Pressable
+          testID="near-retry"
+          onPress={onRetry}
+          hitSlop={8}
+          style={({ pressed }) => [
+            fix ? styles.nearRetryLink : styles.retryButton,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+        >
+          <Text style={fix ? styles.nearRetryText : styles.retryText}>
+            {fix ? 'Done? Try again' : retryLabel}
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 function ChipSection({
   label,
   testIDPrefix,
@@ -1288,30 +1469,50 @@ function ChipSection({
   );
 }
 
-/** A problem chip's icon. */
-const PROBLEM_ICONS: Record<string, LucideIcon> = {
-  fever: Thermometer,
-  skin: Sparkles,
-  bones: Bone,
-  ent: Ear,
-  child: Baby,
-  women: Venus,
-};
+// Find by problem (disease) is turned off for now: uncomment to bring it back.
+// /** A problem chip's icon. */
+// const PROBLEM_ICONS: Record<string, LucideIcon> = {
+//   fever: Thermometer,
+//   skin: Sparkles,
+//   bones: Bone,
+//   ent: Ear,
+//   child: Baby,
+//   women: Venus,
+// };
 
 /**
- * "Find by problem" under the search box: tapping one lists the doctors who
- * treat it; tapping it again (✕) goes back to the form.
+ * Under the search box: "Near me" (where the phone is), then the problems.
+ * Picking one lists the doctors near / who treat it, both together narrow
+ * it down; ✕ (or the problem again) takes it off.
+ * (The problem chips are turned off for now: see "Find by problem".)
  */
-function ProblemChips({
-  value,
-  onSelect,
+function FilterChips({
+  nearMe,
 }: {
-  value: string | null;
-  onSelect: (id: string | null) => void;
+  /** null where this phone can't find its location (iOS for now). */
+  nearMe: {
+    /** Where I am, if known: "IT Park". */
+    here: string | null;
+    on: boolean;
+    loading: boolean;
+    onPress: () => void;
+    onClear: () => void;
+  } | null;
+  // Find by problem (turned off): these two, and in the list above.
+  // problemId: string | null;
+  // onSelectProblem: (id: string | null) => void;
 }) {
+  if (!nearMe) {
+    return null; // nothing to show (with the problem chips back: show them)
+  }
+  const label = nearMe.loading
+    ? 'Finding you…'
+    : nearMe.here
+    ? `Near ${nearMe.here}`
+    : 'Near me';
   return (
     <ScrollView
-      testID="problem-chips"
+      testID="filter-chips"
       horizontal
       showsHorizontalScrollIndicator={false}
       // A tap while typing picks the chip (doesn't just close the keyboard).
@@ -1319,14 +1520,59 @@ function ProblemChips({
       style={styles.bleed}
       contentContainerStyle={styles.problemRow}
     >
+      <View
+        style={[styles.problemChip, nearMe.on && styles.problemChipSelected]}
+      >
+        <Pressable
+          testID="near-me"
+          onPress={nearMe.onPress}
+          disabled={nearMe.loading}
+          hitSlop={{ top: 8, bottom: 8, left: 8 }}
+          style={({ pressed }) => [
+            styles.locationButton,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: nearMe.on, busy: nearMe.loading }}
+          accessibilityHint="Lists the doctors near where you are"
+        >
+          {nearMe.loading ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <LocateFixed size={15} color={colors.primary} />
+          )}
+          <Text
+            style={[
+              styles.problemChipText,
+              styles.locationText,
+              nearMe.on && styles.problemChipTextSelected,
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        </Pressable>
+        {nearMe.on ? (
+          <Pressable
+            testID="clear-near"
+            onPress={nearMe.onClear}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Show all doctors again"
+          >
+            <X size={14} color={colors.primary} />
+          </Pressable>
+        ) : null}
+      </View>
+      {/* Find by problem (disease) is turned off for now: uncomment to bring it back.
       {HEALTH_PROBLEMS.map(p => {
-        const selected = p.id === value;
+        const selected = p.id === problemId;
         const Icon = PROBLEM_ICONS[p.id] ?? Stethoscope;
         return (
           <Pressable
             key={p.id}
             testID={`problem-${p.id}`}
-            onPress={() => onSelect(selected ? null : p.id)}
+            onPress={() => onSelectProblem(selected ? null : p.id)}
             style={({ pressed }) => [
               styles.problemChip,
               selected && styles.problemChipSelected,
@@ -1353,18 +1599,21 @@ function ProblemChips({
           </Pressable>
         );
       })}
+      */}
     </ScrollView>
   );
 }
 
 /**
  * What the search found: doctors by name, then the doctors of clinics by
- * that name, then the doctors for a problem it names. With a problem picked,
- * only the doctors who treat it. Tapping one picks that doctor at that clinic.
+ * that name, then the doctors for a problem it names. With a problem or
+ * "Near me" picked, only the doctors who treat it / are near, nearest first.
+ * Tapping one picks that doctor at that clinic.
  */
 function SearchResults({
   query,
   problem,
+  near,
   directory,
   selected,
   onPick,
@@ -1373,6 +1622,8 @@ function SearchResults({
   query: string;
   /** The problem chip picked, if any. */
   problem: HealthProblem | null;
+  /** "Near me": the clinics near, nearest first, with their distances. */
+  near: NearMe | null;
   directory: Load<ClinicDoctors[]> | null;
   /** The doctor chosen below, marked in the results. */
   selected: { facilityId: number | null; doctorId: number | null };
@@ -1391,22 +1642,43 @@ function SearchResults({
       />
     );
   }
-  const matches = findDoctors(directory.data, query, problem);
+  const matches = findDoctors(
+    directory.data,
+    query,
+    problem,
+    near?.facilityIds ?? null,
+  );
   const typed = query.trim();
+  /** " for hair & skin near IT Park", or nothing. */
+  const filters = [
+    problem ? ` for ${problem.label.toLowerCase()}` : '',
+    near ? ` near ${near.place.name}` : '',
+  ].join('');
   if (matches.length === 0) {
     return (
       <View testID="search-empty" style={styles.searchEmpty}>
         <SearchX size={32} color={colors.placeholder} />
         <Text style={styles.searchEmptyTitle}>
-          {problem == null
+          {!filters
             ? `No doctor or clinic matches “${typed}”`
             : typed
-            ? `No doctor matches “${typed}” for ${problem.label.toLowerCase()}`
-            : `No doctors for ${problem.label.toLowerCase()} yet`}
+            ? `No doctor matches “${typed}”${filters}`
+            : `No doctors${filters} yet`}
         </Text>
         <Text style={styles.searchEmptyText}>
-          {problem == null
+          {!filters
             ? 'Check the spelling, or try part of the name.'
+            : near
+            ? [
+                near.nearestKm != null && !typed && !problem
+                  ? `No clinic within ${NEAR_KM} km: the nearest is about ${distanceLabel(
+                      near.nearestKm,
+                    )} away.`
+                  : '',
+                'Search by doctor or clinic name, or tap ✕ to see all doctors.',
+              ]
+                .filter(Boolean)
+                .join(' ')
             : 'Try another problem, or search by doctor or clinic name.'}
         </Text>
       </View>
@@ -1418,9 +1690,12 @@ function SearchResults({
   return (
     <View testID="search-results">
       <Text style={styles.sectionLabel} testID="search-count">
-        {problem == null
-          ? `${count} found`
-          : `${count} for ${problem.label.toLowerCase()}`}
+        {filters
+          ? `${count}${filters}`
+          : // A search: "4 results found"
+            `${matches.length} ${
+              matches.length === 1 ? 'result' : 'results'
+            } found`}
       </Text>
       {matches.map((m, i) => (
         <DoctorCard
@@ -1428,6 +1703,11 @@ function SearchResults({
           testID={`result-${m.facility.id}-${m.doctor.id}`}
           doctor={m.doctor}
           clinic={m.facility}
+          distance={
+            near && m.facility.id in near.km
+              ? `${distanceLabel(near.km[m.facility.id])} away`
+              : undefined
+          }
           palette={avatarPalette[i % avatarPalette.length]}
           selected={
             m.facility.id === selected.facilityId &&
@@ -1443,6 +1723,7 @@ function SearchResults({
 function DoctorCard({
   doctor: d,
   clinic,
+  distance,
   palette,
   selected,
   onPress,
@@ -1451,6 +1732,8 @@ function DoctorCard({
   doctor: PortalDoctor;
   /** A search result: shows the clinic, and an arrow to open it. */
   clinic?: Facility;
+  /** "Near me": "2.5 km away". */
+  distance?: string;
   palette: { bg: string; fg: string };
   selected: boolean;
   onPress: () => void;
@@ -1460,6 +1743,9 @@ function DoctorCard({
     .filter(Boolean)
     .join(' · ');
   const status = d.availability.status;
+  const address = clinic
+    ? [distance, addressLine(clinic)].filter(Boolean).join(' · ')
+    : '';
   return (
     <Pressable
       testID={testID ?? `doctor-${d.id}`}
@@ -1477,6 +1763,7 @@ function DoctorCard({
         size={44}
         background={palette.bg}
         color={palette.fg}
+        photo={d.photoPath}
       />
       <View style={styles.flex}>
         <Text style={styles.doctorName}>{d.fullName}</Text>
@@ -1496,12 +1783,22 @@ function DoctorCard({
           {[d.opdDaysLabel, d.availability.label].filter(Boolean).join(' · ')}
         </Text>
         {clinic ? (
-          <View style={styles.clinicLine}>
-            <Building2 size={13} color={colors.primary} />
-            <Text style={styles.clinicText} numberOfLines={1}>
-              {[clinic.name, clinic.city].filter(Boolean).join(', ')}
-            </Text>
-          </View>
+          <>
+            <View style={styles.clinicLine}>
+              <Building2 size={13} color={colors.primary} />
+              <Text style={styles.clinicText} numberOfLines={1}>
+                {clinic.name}
+              </Text>
+            </View>
+            {address ? (
+              <View style={styles.clinicLine}>
+                <MapPin size={13} color={colors.muted} />
+                <Text style={styles.addressText} numberOfLines={1}>
+                  {address}
+                </Text>
+              </View>
+            ) : null}
+          </>
         ) : null}
       </View>
       {clinic ? (
@@ -1693,7 +1990,7 @@ const styles = StyleSheet.create({
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
 
-  // Find by problem
+  // Find by location and problem
   problemRow: { paddingHorizontal: 16, gap: 8 },
   problemChip: {
     flexDirection: 'row',
@@ -1712,6 +2009,8 @@ const styles = StyleSheet.create({
   },
   problemChipText: { fontSize: 13, fontWeight: '500', color: colors.text },
   problemChipTextSelected: { color: colors.primary, fontWeight: '700' },
+  locationButton: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  locationText: { maxWidth: 180 },
   title: { fontSize: 20, fontWeight: '700', color: colors.navy },
   subtitle: { marginTop: 1, fontSize: 13, color: colors.muted },
 
@@ -1728,6 +2027,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
   },
+  addressText: { flexShrink: 1, fontSize: 13, color: colors.muted },
   searchEmpty: { alignItems: 'center', gap: 8, paddingVertical: 32 },
   searchEmptyTitle: {
     fontSize: 16,
@@ -1759,6 +2059,9 @@ const styles = StyleSheet.create({
 
   // Loading / errors
   busy: { paddingVertical: 24, alignItems: 'center' },
+  nearLoadingText: { marginTop: 10, fontSize: 14, color: colors.muted },
+  nearRetryLink: { paddingVertical: 4 },
+  nearRetryText: { fontSize: 14, fontWeight: '700', color: colors.primary },
   problemBox: {
     alignItems: 'center',
     gap: 12,

@@ -57,7 +57,7 @@ const UP_NEXT = note(
   2,
   'up_next',
   'Your turn is next',
-  "Your turn is next (token A-13). Please proceed to the doctor's cabin · Dr. Sarah Johnson · Room 103.",
+  "Your turn is next (token A-13). Please proceed to the doctor's room · Dr. Sarah Johnson.",
 );
 
 function Unread() {

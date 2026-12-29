@@ -167,7 +167,7 @@ export type ClinicDoctors = { facility: Facility; doctors: PortalDoctor[] };
 export type DoctorMatch = { facility: Facility; doctor: PortalDoctor };
 
 /** "Dr. Sarah-Jane" → "dr sarah jane": lower case, letters and digits only. */
-const searchable = (text: string) =>
+export const searchable = (text: string) =>
   text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
@@ -379,10 +379,11 @@ export function problemsIn(query: string): HealthProblem[] {
 
 /**
  * Doctors for a search by doctor name or clinic name (the doctor's specialty
- * and department count too). Every word typed has to match; "Dr" is ignored,
+ * and department, and the clinic's address and pincode, count too). Every
+ * word typed has to match; "Dr" is ignored,
  * since not every name has it. Name matches come first, then the doctors of
- * a matching clinic, then the doctors who treat a problem it names ("skin"),
- * each group in clinic order.
+ * a matching clinic, each group in clinic order. (Then the doctors who treat a
+ * problem it names, "skin": turned off for now, see "Find by problem".)
  */
 export function searchDoctors(
   directory: ClinicDoctors[],
@@ -393,12 +394,17 @@ export function searchDoctors(
     return [];
   }
   const words = typed.filter(w => w !== 'dr');
-  const named = problemsIn(query);
+  // Find by problem (disease) is turned off for now: uncomment to bring it back.
+  // const named = problemsIn(query);
   const byName: DoctorMatch[] = [];
   const others: DoctorMatch[] = [];
-  const byProblem: DoctorMatch[] = [];
+  // const byProblem: DoctorMatch[] = [];
   directory.forEach(({ facility, doctors }) => {
     const clinic = searchable(`${facility.name} ${facility.city ?? ''}`);
+    // Whole words or their start only: "ear" is not in "Near the station".
+    const address = ` ${searchable(
+      [facility.address, facility.state, facility.pincode].join(' '),
+    )}`;
     doctors.forEach(doctor => {
       const name = searchable(doctor.fullName);
       const all = searchable(
@@ -406,33 +412,42 @@ export function searchDoctors(
       );
       if (words.every(w => name.includes(w))) {
         byName.push({ facility, doctor });
-      } else if (words.every(w => all.includes(w))) {
+      } else if (
+        words.every(w => all.includes(w) || address.includes(` ${w}`))
+      ) {
         others.push({ facility, doctor });
-      } else if (named.some(problem => treats(doctor, problem))) {
-        byProblem.push({ facility, doctor });
       }
+      // else if (named.some(problem => treats(doctor, problem))) {
+      //   byProblem.push({ facility, doctor });
+      // }
     });
   });
-  return [...byName, ...others, ...byProblem];
+  return [...byName, ...others /* , ...byProblem */];
 }
 
 /**
- * The doctors listed for a problem picked under the search box: all who
- * treat it, at every clinic; with something typed too, only those the
- * search finds. No problem picked: just the search.
+ * The doctors listed for a problem and/or "Near me" picked under the search
+ * box: all who treat it, at the clinics near (in their order: nearest
+ * first); with something typed too, only those the search finds. Nothing
+ * picked: just the search.
  */
 export function findDoctors(
   directory: ClinicDoctors[],
   query: string,
   problem: HealthProblem | null,
+  /** "Near me": these clinics only, in this order. */
+  clinicIds: number[] | null = null,
 ): DoctorMatch[] {
-  if (problem == null) {
+  if (problem == null && clinicIds == null) {
     return searchDoctors(directory, query);
   }
+  const here = clinicIds
+    ? clinicIds.flatMap(id => directory.filter(c => c.facility.id === id))
+    : directory;
   const pool = searchable(query)
-    ? searchDoctors(directory, query)
-    : directory.flatMap(({ facility, doctors }) =>
+    ? searchDoctors(here, query)
+    : here.flatMap(({ facility, doctors }) =>
         doctors.map(doctor => ({ facility, doctor })),
       );
-  return pool.filter(m => treats(m.doctor, problem));
+  return problem ? pool.filter(m => treats(m.doctor, problem)) : pool;
 }
